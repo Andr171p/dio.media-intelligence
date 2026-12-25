@@ -1,0 +1,22 @@
+---
+description: Создание агрегата через logic.py, если есть инварианты или событие; иначе сборка на месте вызова
+globs: media-intelligence.back/src/domain/**/*.py,media-intelligence.back/src/application/**/*.py
+alwaysApply: false
+---
+
+# Создание доменных объектов
+
+Класс агрегата или сущности отвечает за уже созданный объект: статусы, переходы, инварианты текущего состояния.
+
+Не делать `@classmethod create` на модели.
+
+Если при создании есть логика — проверка инвариантов, регистрация события — вынести фабрику в `logic.py`:
+
+```python
+def create_recording(...) -> Recording:
+    recording = Recording(...)
+    recording.register_event(RecordingCreated(...))
+    return recording
+```
+
+Если создание — по сути сборка полей без отдельной логики, конструировать объект там, где он нужен, обычно в application use case.

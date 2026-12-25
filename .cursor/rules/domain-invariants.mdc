@@ -1,0 +1,31 @@
+---
+description: Домен проверяет инварианты, формат входных данных проверяет Pydantic в application
+globs: media-intelligence.back/src/domain/**/*.py,media-intelligence.back/src/application/**/*.py
+alwaysApply: false
+---
+
+# Инварианты домена и проверка формата
+
+Домен держит бизнес-правила уже созданного объекта. Формат входных данных проверяет Pydantic DTO в application.
+
+Оставлять в домене:
+- согласованность полей одного правила: `end_ms` не раньше `start_ms`;
+- статусы и допустимые переходы;
+- связи агрегата: источник принадлежит записи, снимок анализа совпадает с запрошенными записями.
+
+Не дублировать в `__post_init__` проверки формата:
+- непустая строка, `strip`;
+- неотрицательное число, положительный номер ревизии;
+- прочие ограничения, которые уже выражает DTO.
+
+```python
+# ❌ формат
+if not self.title.strip():
+    raise RecordingInvariantError("Recording title cannot be empty.")
+
+# ✅ инвариант интервала
+if self.end_ms is not None and self.end_ms < self.start_ms:
+    raise EvidenceInvariantError("Evidence end cannot be earlier than start.")
+```
+
+Не заводить общий alias вроде `DomainMapping = Mapping[str, object]`. Отдельный тип нужен только если он несёт смысл или сложную составную семантику.

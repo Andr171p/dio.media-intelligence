@@ -1,0 +1,9 @@
+name: dio-media-intelligence
+
+include:
+  - path: docker/postgres.docker-compose.yml
+    env_file: .env
+
+networks:
+  default:
+    name: dio-media-intelligence
