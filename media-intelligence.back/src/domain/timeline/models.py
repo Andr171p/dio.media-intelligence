@@ -69,6 +69,20 @@ class TimelineRevision(AggregateRoot):
 
 
 @dataclass(kw_only=True)
+class TimelineRevisionSource(Entity):
+    """Снимок источника, зафиксированный в ревизии Timeline: место на шкале и артефакты обработки."""
+
+    timeline_revision_id: UUID
+    source_id: UUID
+    position: int
+    offset_ms: int
+    duration_ms: int | None = None
+    processing_job_id: UUID | None = None
+    transcript_asset_id: UUID | None = None
+    timeline_asset_id: UUID | None = None
+
+
+@dataclass(kw_only=True)
 class TimelineItem(Entity):
     """Элемент шкалы: речь, визуальное наблюдение или пропуск обработки."""
 

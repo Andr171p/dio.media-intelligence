@@ -1,27 +1,43 @@
-from typing import Literal
-
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from http import HTTPStatus
 from uuid import UUID
 
+import aiohttp
 from ddf.application.exceptions import NotFoundError
 
-from src.application.media import MediaAsset, MediaDownloadGrant, MediaProcessingJob
+from src.application.media.dtos import MediaAsset, MediaDownloadGrant, MediaProcessingJob, ProcessingOperation
 from src.infra.services.base import SrvBaseClient
 
-from .config import SrvMediaConfig
-
-type ProcessingOperation = Literal["transcribe", "ocr", "vision", "video_analysis"]
+from .config import S3_CONNECTOR_LIMIT, S3_CONNECTOR_LIMIT_PER_HOST, S3_DNS_CACHE_TTL_SEC, SrvMediaConfig
 
 
 class SrvMediaClient(SrvBaseClient):
     def __init__(self, config: SrvMediaConfig) -> None:
         super().__init__(config)
         self._config = config
+        self._s3_session: aiohttp.ClientSession | None = None
 
     @property
     def _headers(self) -> dict[str, str]:
         return {"X-Media-Namespace": self._config.namespace}
+
+    def _get_s3_session(self) -> aiohttp.ClientSession:
+        """Ленивая инициализация HTTP пула соединений для прямого скачивания из S3."""
+
+        if self._s3_session is None or self._s3_session.closed:
+            connector = aiohttp.TCPConnector(
+                limit=S3_CONNECTOR_LIMIT,
+                limit_per_host=S3_CONNECTOR_LIMIT_PER_HOST,
+                ttl_dns_cache=S3_DNS_CACHE_TTL_SEC,
+            )
+            timeout = aiohttp.ClientTimeout(
+                total=None,
+                sock_connect=self._config.download_connect_timeout,
+                sock_read=self._config.download_sock_read_timeout,
+            )
+            self._s3_session = aiohttp.ClientSession(connector=connector, timeout=timeout)
+
+        return self._s3_session
 
     async def get_asset(self, asset_id: UUID) -> MediaAsset:
         async with (
@@ -37,8 +53,6 @@ class SrvMediaClient(SrvBaseClient):
         return MediaAsset.model_validate(data)
 
     async def resolve_download(self, asset_id: UUID) -> MediaDownloadGrant:
-        """Создаёт временный URL для скачивания объекта."""
-
         async with (
             self._get_token_session() as session,
             session.post(
@@ -54,6 +68,18 @@ class SrvMediaClient(SrvBaseClient):
             data = await response.json()
 
         return MediaDownloadGrant.model_validate(data)
+
+    async def stream_asset(self, grant: MediaDownloadGrant) -> AsyncIterator[bytes]:
+        """Потоковое чтения объекта из S3 по выданному гранту."""
+
+        session = self._get_s3_session()
+
+        async with session.get(str(grant.url), headers=grant.headers) as response:
+            response.raise_for_status()
+
+            async for chunk in response.content.iter_chunked(self._config.download_chunk_size):
+                if chunk:
+                    yield chunk
 
     async def create_processing_job(
         self,

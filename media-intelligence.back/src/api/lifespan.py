@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from src.api.dependencies import db
 from src.api.dependencies.auth import iam_client
 from src.api.dependencies.media import media_client
+from src.api.dependencies.temporal import close_temporal, connect_temporal
 from src.api.health import health_state
 from src.application.auth import Auth
 
@@ -22,9 +23,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cleanup.push_async_callback(db.engine.dispose)
         cleanup.push_async_callback(iam_client.close)
         cleanup.push_async_callback(media_client.close)
+        cleanup.push_async_callback(close_temporal)
 
         logging_config = LoggingConfig()
         configure_logging(logging_config)
+
+        await connect_temporal()
 
         app.state.auth_cache = InMemoryCache[Auth]()
         health_state.draining = False

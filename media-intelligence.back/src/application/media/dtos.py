@@ -1,10 +1,12 @@
-"""Контракты Media, которыми пользуется application MI."""
+from typing import Literal
 
 from enum import StrEnum
 from uuid import UUID
 
 from pydantic import AnyHttpUrl, AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt
 from pydantic.alias_generators import to_camel
+
+type ProcessingOperation = Literal["transcribe", "ocr", "vision", "video_analysis", "frame_extraction"]
 
 
 class AssetStatus(StrEnum):

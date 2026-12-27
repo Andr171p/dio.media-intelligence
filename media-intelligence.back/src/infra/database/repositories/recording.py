@@ -128,6 +128,25 @@ class SqlAlchemyRecordingRepository(SqlAlchemyRepository[Recording, RecordingOrm
 
         await self._session.flush()
 
+    async def _persist_sources(self, recording: Recording) -> None:
+        existing_ids = await self._existing_source_ids(recording.id)
+        for source in recording.sources:
+            if source.id not in existing_ids:
+                self._session.add(self.source_mapper.to_model(source))
+                continue
+
+            await self._session.execute(
+                update(RecordingSourceOrm)
+                .where(RecordingSourceOrm.id == source.id)
+                .values(
+                    updated_at=source.updated_at,
+                    offset_ms=source.offset_ms,
+                    duration_ms=source.duration_ms,
+                ),
+            )
+
+        await self._session.flush()
+
     @override
     async def create(self, recording: Recording) -> Recording:
         created = await super().create(recording)
@@ -175,4 +194,4 @@ class SqlAlchemyRecordingRepository(SqlAlchemyRepository[Recording, RecordingOrm
                 f"Recording {recording.id!r} has been concurrently modified (expected version: {expected_version}).",
             )
 
-        await self._save_new_sources(recording)
+        await self._persist_sources(recording)

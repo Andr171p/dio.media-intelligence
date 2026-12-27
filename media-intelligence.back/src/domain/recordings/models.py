@@ -95,6 +95,19 @@ class Recording(AggregateRoot):
         )
         return source
 
+    def apply_source_duration(self, *, source_id: UUID, duration_ms: int, now: datetime) -> None:
+        if duration_ms <= 0:
+            raise RecordingInvariantError("Source duration must be greater than zero.")
+
+        source = next((item for item in self.sources if item.id == source_id), None)
+        if source is None:
+            raise RecordingInvariantError("Cannot apply duration to a source that is not attached to this recording.")
+
+        source.duration_ms = duration_ms
+        source.updated_at = now
+        self._recompute_source_offsets()
+        self._touch(now)
+
     def start_preparation(self, *, preparation: Mapping[str, object], now: datetime) -> None:
         if not self.sources:
             raise RecordingInvariantError("Cannot prepare a recording without sources.")
@@ -115,6 +128,24 @@ class Recording(AggregateRoot):
         self.limitations = None
         self._touch(now)
         self.register_event(RecordingPreparationStarted(recording_id=self.id, occurred_on=now))
+
+    def mark_preparation_stage(
+        self,
+        *,
+        stage: str,
+        now: datetime,
+        extra: Mapping[str, object] | None = None,
+    ) -> None:
+        """Обновляет прикладной этап подготовки, пока запись обрабатывается."""
+
+        self._require_status(RecordingStatus.PROCESSING)
+
+        preparation = dict(self.preparation or {})
+        preparation["stage"] = stage
+        if extra:
+            preparation.update(dict(extra))
+        self.preparation = preparation
+        self._touch(now)
 
     def complete_preparation(
         self,
@@ -172,6 +203,15 @@ class Recording(AggregateRoot):
             return previous.offset_ms
 
         return previous.offset_ms + previous.duration_ms
+
+    def _recompute_source_offsets(self) -> None:
+        ordered = sorted(self.sources, key=lambda source: source.position)
+        offset_ms = 0
+        for source in ordered:
+            source.offset_ms = offset_ms
+            offset_ms = (
+                source.offset_ms + source.duration_ms if source.duration_ms is not None else source.offset_ms
+            )
 
     def _require_status(self, expected: RecordingStatus) -> None:
         if self.status is not expected:

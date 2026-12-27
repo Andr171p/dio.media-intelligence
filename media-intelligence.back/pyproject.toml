@@ -6,8 +6,11 @@ requires-python = ">=3.14"
 dependencies = [
     "aiohttp>=3.14.5",
     "alembic>=1.20.1",
+    "ijson>=3.6.0",
     "py-ddd-framework[observability,sqlalchemy]",
     "python-dotenv>=1.2.4",
+    "temporalio>=1.38.0",
+    "werkzeug>=3.1.9",
 ]
 
 # ---------------------------------------------------------------------------

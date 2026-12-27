@@ -59,6 +59,11 @@ class RecordingResponse(BaseModel):
     recorded_on: AwareDatetime | None = None
     language: str | None = None
     status: RecordingStatus
+    current_timeline_revision_id: UUID | None = None
+    current_speaker_revision_id: UUID | None = None
+    transcript_revision: int = 0
+    preparation: dict[str, object] | None = None
+    limitations: dict[str, object] | None = None
     sources: list[RecordingSourceResponse] = Field(default_factory=list)
     created_at: AwareDatetime
     updated_at: AwareDatetime

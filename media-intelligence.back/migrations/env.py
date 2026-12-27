@@ -10,7 +10,18 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from ddf.infra.database.sqlalchemy import Base, PostgresConfig
 
-from src.infra.database.models import RecordingOrm, RecordingSourceOrm
+from src.infra.database.models import (
+    ParticipantMentionOrm,
+    ParticipantOrm,
+    RecordingOrm,
+    RecordingSourceOrm,
+    SpeakerBindingOrm,
+    SpeakerClusterOrm,
+    SpeakerRevisionOrm,
+    TimelineItemOrm,
+    TimelineRevisionOrm,
+    TimelineRevisionSourceOrm,
+)
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -20,7 +31,18 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
-_ = (RecordingOrm, RecordingSourceOrm)
+_ = (
+    RecordingOrm,
+    RecordingSourceOrm,
+    TimelineRevisionOrm,
+    TimelineRevisionSourceOrm,
+    TimelineItemOrm,
+    SpeakerRevisionOrm,
+    ParticipantOrm,
+    ParticipantMentionOrm,
+    SpeakerClusterOrm,
+    SpeakerBindingOrm,
+)
 
 config.set_main_option("sqlalchemy.url", PostgresConfig().uri)
 
