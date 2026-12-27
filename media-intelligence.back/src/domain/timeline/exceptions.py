@@ -1,5 +1,3 @@
-"""Доменные ошибки Timeline."""
-
 from ddf.domain.exceptions import InvalidStateError, InvariantViolationError
 
 

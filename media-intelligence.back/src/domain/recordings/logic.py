@@ -1,5 +1,3 @@
-"""Фабрики записи: создание агрегата и регистрация доменного события."""
-
 from datetime import datetime
 from uuid import UUID
 

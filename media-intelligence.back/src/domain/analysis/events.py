@@ -1,5 +1,3 @@
-"""Доменные события запуска, отмены и завершения анализа."""
-
 from typing import ClassVar
 
 from dataclasses import dataclass

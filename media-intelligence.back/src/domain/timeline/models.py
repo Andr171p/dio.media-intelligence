@@ -29,8 +29,7 @@ class TimelineRevision(AggregateRoot):
             )
 
         self.status = TimelineRevisionStatus.READY
-        self.updated_at = now
-        self.version += 1
+        self._touch(now)
 
         self.register_event(
             TimelineRevisionPublished(
@@ -42,13 +41,11 @@ class TimelineRevision(AggregateRoot):
 
     def fail(self, *, now: datetime) -> None:
         if self.status is not TimelineRevisionStatus.BUILDING:
-            raise InvalidTimelineStateError(
-                f"Cannot fail Timeline revision in status {self.status.value!r}.",
-            )
+            raise InvalidTimelineStateError(f"Cannot fail Timeline revision in status {self.status.value!r}.")
 
         self.status = TimelineRevisionStatus.FAILED
-        self.updated_at = now
-        self.version += 1
+        self._touch(now)
+
         self.register_event(
             TimelineRevisionFailed(
                 recording_id=self.recording_id,
@@ -64,19 +61,26 @@ class TimelineRevision(AggregateRoot):
             )
 
         self.status = TimelineRevisionStatus.LIVE
+        self._touch(now)
+
+    def _touch(self, now: datetime) -> None:
+        """Монотонно увеличивает версию агрегата."""
+
         self.updated_at = now
         self.version += 1
 
 
 @dataclass(kw_only=True)
 class TimelineRevisionSource(Entity):
-    """Снимок источника, зафиксированный в ревизии Timeline: место на шкале и артефакты обработки."""
+    """Снимок источника, зафиксированный в ревизии ``Timeline``: место на шкале и артефакты обработки."""
 
     timeline_revision_id: UUID
     source_id: UUID
+
     position: int
     offset_ms: int
     duration_ms: int | None = None
+
     processing_job_id: UUID | None = None
     transcript_asset_id: UUID | None = None
     timeline_asset_id: UUID | None = None
@@ -89,13 +93,17 @@ class TimelineItem(Entity):
     timeline_revision_id: UUID
     recording_id: UUID
     source_id: UUID
+
     kind: TimelineItemKind
+
     start_ms: int
     end_ms: int | None = None
+
+    import_key: str
     speaker_key: str | None = None
+
     text: str | None = None
     payload: Mapping[str, object] = field(default_factory=dict)
-    import_key: str
 
     def __post_init__(self) -> None:
         if self.start_ms < 0:
@@ -103,14 +111,3 @@ class TimelineItem(Entity):
 
         if self.end_ms is not None and self.end_ms < self.start_ms:
             raise TimelineInvariantError("Timeline item end cannot be earlier than start.")
-
-
-@dataclass(kw_only=True)
-class TranscriptEdit(Entity):
-    """Пользовательская правка текста реплики. Исходный элемент Timeline при этом не переписывается."""
-
-    recording_id: UUID
-    timeline_item_id: UUID
-    revision: int
-    text: str
-    edited_by: UUID

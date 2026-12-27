@@ -1,5 +1,3 @@
-"""Доменные ошибки запуска анализа."""
-
 from ddf.domain.exceptions import InvalidStateError, InvariantViolationError
 
 

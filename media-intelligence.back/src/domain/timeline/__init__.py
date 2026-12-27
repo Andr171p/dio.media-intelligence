@@ -1,7 +1,7 @@
-"""Нормализованная временная шкала записи и пользовательские правки расшифровки."""
+"""Нормализованная временная шкала записи."""
 
 from .events import TimelineRevisionFailed, TimelineRevisionPublished
-from .models import TimelineItem, TimelineRevision, TimelineRevisionSource, TranscriptEdit
+from .models import TimelineItem, TimelineRevision, TimelineRevisionSource
 from .types import TimelineItemKind, TimelineRevisionStatus
 
 __all__ = [
@@ -12,5 +12,4 @@ __all__ = [
     "TimelineRevisionPublished",
     "TimelineRevisionSource",
     "TimelineRevisionStatus",
-    "TranscriptEdit",
 ]

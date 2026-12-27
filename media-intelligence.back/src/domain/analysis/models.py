@@ -26,7 +26,6 @@ class AnalysisInput:
 
     recording_id: UUID
     timeline_revision_id: UUID
-    transcript_revision: int
     speaker_revision_id: UUID | None = None
 
 

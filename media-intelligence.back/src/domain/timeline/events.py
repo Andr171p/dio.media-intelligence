@@ -1,5 +1,3 @@
-"""Доменные события публикации и сбоя ревизии Timeline."""
-
 from typing import ClassVar
 
 from dataclasses import dataclass

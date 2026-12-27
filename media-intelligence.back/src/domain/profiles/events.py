@@ -1,5 +1,3 @@
-"""Доменные события публикации профиля анализа."""
-
 from typing import ClassVar
 
 from dataclasses import dataclass

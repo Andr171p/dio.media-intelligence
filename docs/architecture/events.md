@@ -1,83 +1,65 @@
-# События и прогресс
+# События, EventStore и доставка прогресса
 
-В MI несколько видов событий. У каждого своя задача.
+В архитектуре MI чётко разведены четыре событийных механизма из `py-ddd-framework` (DDF). Каждый решает строго свою задачу и не перегружает соседние контуры.
 
-| Механизм | Задача |
-|---|---|
-| Domain `Event` | Факт изменения агрегата |
-| DDF EventStore | Аудит и чтение истории |
-| Outbox | Надёжная доставка вовне и в workers |
-| HTTP snapshot | Текущее состояние записи или анализа |
-| SSE / polling | Доставка прогресса в UI |
+| Механизм DDF | Что переносит | Гарантия и хранение |
+|---|---|---|
+| Внутренний `Event` + **`SqlAlchemyEventStore`** | Значимые бизнес-факты жизненного цикла агрегатов MI | В одной транзакции с агрегатом (`stored_events`), постоянный аудит |
+| **`PublicEvent`** + **`SqlAlchemyOutboxStore`** | Межсервисные интеграционные события в RabbitMQ (`dios.events`) | At-least-once доставка после коммита (`persist=True`) |
+| Входящий `ProcessingJobProgressed` из Media | Частые тики прогресса чанков и кадров (~1.5 сек) | Best-effort (`persist=False`), мимо БД и `EventStore` |
+| **`ProgressSnapshot`** (`RedisCache`) + **`ddf.realtime`** | Актуальный процент/этап для UI и живой push в WebSocket | Горячий снимок с TTL в Redis + fan-out по комнатам `ConnectionManager` |
 
-EventStore даёт журнал фактов. Outbox доставляет интеграционные события. Снимок агрегата отвечает на вопрос о текущем состоянии. SSE переносит уже сохранённые этапы в браузер.
+## 1. Аудит и история этапов в `SqlAlchemyEventStore`
 
-## Что даёт обновлённый EventStore
+В `stored_events` записываются только осмысленные переходы состояний (`RecordingPreparationStarted`, `TimelineRevisionPublished`, `SpeakerRevisionPublished`, `SubtitleTrackPublished`, `AnalysisStarted`, `AnalysisCompleted` и т.д.). Частые промежуточные тики прогресса (`кадр 14/30`, `кадр 15/30`) туда **не пишутся**, чтобы не раздувать таблицу аудита.
 
-В DDF доступны запись и чтение:
-
-```python
-class EventStore(Protocol):
-    async def record_all(self, events: Sequence[CollectedEvent]) -> None: ...
-
-    async def get(self, event_id: UUID) -> StoredEvent | None: ...
-
-    async def find(
-        self,
-        pagination: CursorPagination,
-        query: QueryDTO | None = None,
-        sort: Sort | None = None,
-    ) -> Page[StoredEvent]: ...
-```
-
-Читается сохранённый факт `StoredEvent`, а не domain `Event`. `find` принимает только `CursorPagination`. Для журнала событий это уместно: offset плохо работает, пока в ленту продолжают писать новые записи.
-
-Отдельные `list_by_entity`, `stream` и `subscribe` в DDF не нужны. Это частные случаи `find` и уже HTTP-слоя MI.
-
-## Как читать ленту
-
-Лента конкретного анализа:
+Для чтения истории изменений записи или запуска анализа (`GET /recordings/{id}/events`, `GET /analyses/{id}/events`) используется готовый метод `EventStore.find` из DDF с курсорной пагинацией по возрастанию UUIDv7:
 
 ```python
 page = await event_store.find(
     CursorPagination(cursor=after, size=100),
-    query=Condition(field="entityId", op="$eq", value=analysis_id),
+    query=Condition(field="entityId", op="$eq", value=entity_id),
     sort=Sort(field="id", direction="asc"),
 )
 ```
 
-Цепочка одного запроса читается тем же `find` по `correlationId`.
+Сквозной `correlation_id` из контекста выполнения DDF сохраняется в индексированную колонку, позволяя отследить всю цепочку действий одного пользовательского запуска.
 
-Фильтры ограничены whitelist: `eventType`, `entityId`, `entityType`, `correlationId`, `occurredOn`, `recordedAt`, `version`.
+## 2. Межсервисная шина RabbitMQ (`dios.events`)
 
-Поле курсора в pagination DDF называется `id`. У журнала это alias первичного ключа `event_id`. Если сортировку не передать, `paginate` читает `id DESC`. Для догона ленты порядок нужен возрастающий: `id ASC`.
+Все межсервисные события передаются в topic exchange `dios.events` в стандартном конверте `EventEnvelope` с routing key `{event_type}.v{version}`.
 
-Явная сортировка по `id` входит в контракт ленты. Pagination DDF при этом должна принимать alias `id` у `EventOrm`, а не только одноимённую колонку таблицы. Default-чтение без sort уже работает через synonym.
+### Что MI читает из `dios.events`
 
-Для первой версии достаточно читать события run по `entityId`, если доменные события сразу пригодны для UI-ленты. HTTP всё равно отдаёт публичный progress DTO. Позже можно добавить отдельную проекцию прогресса; EventStore при этом останется аудитом.
+- **Терминальные и стартовые события `dio.media.srv`:** `media.asset.ready|rejected|deleted`, `media.processing.job.started|succeeded|failed|cancelled` -> консьюмер идемпотентно отправляет **Temporal Signal** в ожидающий workflow подготовки или дозапроса кадров.
+- **События прогресса `dio.media.srv`:** `media.processing.job.progressed` -> консьюмер пересчитывает агрегированный прогресс записи в `ProgressTracker`.
 
-## Индексы журнала
+### Что MI публикует в `dios.events` (через `Outbox`)
 
-В `stored_events` заложены индексы под чтение:
+Внутренние технические события MI остаются классом `Event` (`is_public=False`) и обрабатываются локальным outbox-relay (например, для старта Temporal workflows). Наружу уходят только `PublicEvent` (`is_public=True`):
 
-- `(entity_type, entity_id, event_id)`
-- `(correlation_id, event_id)` при непустом `correlation_id`
-- `(entity_id, event_id)` при непустом `entity_id`
-- `(event_type, event_id)`
-- `(recorded_at, event_id)`
+- `mi.recording.ready` / `mi.recording.failed`;
+- `mi.subtitles.ready`;
+- `mi.analysis.completed` / `mi.analysis.partial` / `mi.analysis.failed`.
 
-`event_id` остаётся первичным ключом. Отдельный индекс для `get` не нужен.
+На эти события подписываются **DIOS Notification** (уведомление пользователя, закрывшего вкладку), мессенджер и будущие интеграции DIO Desk.
 
-Для MI на старте особенно важны PK и индексы по сущности и correlation id. Остальные закрывают аудит по типу события и времени записи.
+## 3. Конвейер живого прогресса (`ProgressTracker` -> `RedisCache` + `ddf.realtime`)
 
-## Ограничение курсора
+```mermaid
+flowchart LR
+    Src1["Консьюмер media.processing.job.progressed"]
+    Src2["Temporal Activities MI (Timeline, Спикеры, Субтитры, Агент)"]
+    PT["ProgressTracker"]
+    Redis["RedisCache (ProgressSnapshot, TTL 24h)"]
+    Pub["RealtimePublisher (RabbitMQ / Redis fan-out)"]
+    CM["ConnectionManager (ddf.application.realtime)"]
+    WS["WebSocket клиенты (ddf.api.ws)"]
 
-UUIDv7 удобен как sortable identifier и курсор UI-ленты. Это не строгая глобальная позиция стрима. Поэтому:
+    Src1 --> PT
+    Src2 --> PT
+    PT -->|"1. Сохранить снимок"| Redis
+    PT -->|"2. Опубликовать событие"| Pub --> CM --> WS
+```
 
-- после возврата на вкладку UI опирается на снимок агрегата;
-- лента лишь догоняет события после курсора;
-- checkpoint анализа хранится отдельно, в состоянии run и его шагов.
-
-## Публикация наружу
-
-Для связи с Media MI слушает брокер. Для UI достаточно EventStore и HTTP. Отдельный пользовательский inbox уведомлений можно добавить позже, когда появится сценарий «сообщить, даже если вкладка закрыта».
+Порядок «сначала обновить `ProgressSnapshot` в `RedisCache`, затем отправить событие в `RealtimePublisher`» гарантирует отсутствие гонок: клиент, открывший страницу в любую миллисекунду, всегда получит консистентное состояние через `GET` или при первичной подписке на комнату WebSocket.

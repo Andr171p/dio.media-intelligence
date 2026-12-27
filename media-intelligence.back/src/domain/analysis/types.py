@@ -1,10 +1,8 @@
-"""Статусы запуска анализа."""
-
 from enum import StrEnum
 
 
 class AnalysisStatus(StrEnum):
-    """Жизненный цикл AnalysisRun."""
+    """Жизненный цикл ``AnalysisRun``."""
 
     PENDING = "pending"
     RUNNING = "running"

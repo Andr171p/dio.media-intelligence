@@ -1,5 +1,3 @@
-"""Доменные события жизненного цикла записи."""
-
 from typing import ClassVar
 
 from dataclasses import dataclass

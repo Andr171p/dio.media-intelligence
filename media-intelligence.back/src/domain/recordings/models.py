@@ -1,5 +1,3 @@
-"""Агрегат записи и сущность исходного материала."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -19,37 +17,44 @@ from .types import CaptureMode, RecordingStatus, SourceOrigin
 
 @dataclass(kw_only=True)
 class RecordingSource(Entity):
-    """Конкретный исходный материал записи. Байты остаются в Media, здесь только ссылка и место в шкале."""
+    """Исходный материал записи, содержит ссылку и место в шкале."""
 
     recording_id: UUID
     organization_id: UUID
     asset_id: UUID
+
     origin: SourceOrigin
     capture: CaptureMode = CaptureMode.BATCH
+
     position: int
     offset_ms: int = 0
     duration_ms: int | None = None
+
     meta: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(kw_only=True)
 class Recording(AggregateRoot):
-    """Логическая запись пользователя. Живёт отдельно от анализа и имеет свой цикл подготовки."""
+    """Логическая запись пользователя. Не зависит от анализа и имеет свой цикл подготовки."""
 
     organization_id: UUID
     created_by: UUID
+
     title: str
     description: str | None = None
-    recorded_on: datetime | None = None
     language: str | None = None
+    recorded_on: datetime | None = None
+
     status: RecordingStatus = RecordingStatus.DRAFT
+    version: int = 0
+
     current_timeline_revision_id: UUID | None = None
-    transcript_revision: int = 0
     current_speaker_revision_id: UUID | None = None
+
     preparation: Mapping[str, object] | None = None
     limitations: Mapping[str, object] | None = None
+
     sources: list[RecordingSource] = field(default_factory=list)
-    version: int = 0
 
     def attach_source(
         self,
@@ -62,9 +67,7 @@ class Recording(AggregateRoot):
         now: datetime,
     ) -> RecordingSource:
         if self.status not in {RecordingStatus.DRAFT, RecordingStatus.UPLOADING}:
-            raise InvalidRecordingStateError(
-                f"Cannot attach a source while recording is {self.status.value!r}.",
-            )
+            raise InvalidRecordingStateError(f"Cannot attach a source while recording is {self.status.value!r}.")
 
         if any(source.asset_id == asset_id for source in self.sources):
             raise RecordingInvariantError("The same asset is already attached to this recording.")
@@ -85,6 +88,7 @@ class Recording(AggregateRoot):
         self.sources.append(source)
         self.status = RecordingStatus.UPLOADING
         self._touch(now)
+
         self.register_event(
             RecordingSourceAttached(
                 recording_id=self.id,
@@ -99,12 +103,13 @@ class Recording(AggregateRoot):
         if duration_ms <= 0:
             raise RecordingInvariantError("Source duration must be greater than zero.")
 
-        source = next((item for item in self.sources if item.id == source_id), None)
+        source = next((s for s in self.sources if s.id == source_id), None)
         if source is None:
             raise RecordingInvariantError("Cannot apply duration to a source that is not attached to this recording.")
 
         source.duration_ms = duration_ms
         source.updated_at = now
+
         self._recompute_source_offsets()
         self._touch(now)
 
@@ -126,6 +131,7 @@ class Recording(AggregateRoot):
         self.preparation = dict(preparation)
         self.status = RecordingStatus.PROCESSING
         self.limitations = None
+
         self._touch(now)
         self.register_event(RecordingPreparationStarted(recording_id=self.id, occurred_on=now))
 
@@ -142,8 +148,10 @@ class Recording(AggregateRoot):
 
         preparation = dict(self.preparation or {})
         preparation["stage"] = stage
+
         if extra:
             preparation.update(dict(extra))
+
         self.preparation = preparation
         self._touch(now)
 
@@ -155,13 +163,17 @@ class Recording(AggregateRoot):
         limitations: Mapping[str, object] | None,
         now: datetime,
     ) -> None:
+        """Завершает подготовку записи."""
+
         self._require_status(RecordingStatus.PROCESSING)
 
         partial = bool(limitations)
+
         self.current_timeline_revision_id = timeline_revision_id
         self.current_speaker_revision_id = speaker_revision_id
         self.limitations = dict(limitations) if limitations else None
         self.status = RecordingStatus.PARTIAL if partial else RecordingStatus.READY
+
         self._touch(now)
         self.register_event(
             RecordingPreparationCompleted(
@@ -176,16 +188,9 @@ class Recording(AggregateRoot):
         self._require_status(RecordingStatus.PROCESSING)
 
         self.status = RecordingStatus.FAILED
+
         self._touch(now)
         self.register_event(RecordingPreparationFailed(recording_id=self.id, occurred_on=now))
-
-    def register_transcript_edit(self, *, now: datetime) -> int:
-        if self.current_timeline_revision_id is None:
-            raise InvalidRecordingStateError("Cannot edit transcript before Timeline is published.")
-
-        self.transcript_revision += 1
-        self._touch(now)
-        return self.transcript_revision
 
     def publish_speaker_revision(self, *, speaker_revision_id: UUID, now: datetime) -> None:
         if self.current_timeline_revision_id is None:
@@ -205,8 +210,9 @@ class Recording(AggregateRoot):
         return previous.offset_ms + previous.duration_ms
 
     def _recompute_source_offsets(self) -> None:
-        ordered = sorted(self.sources, key=lambda source: source.position)
+        ordered = sorted(self.sources, key=lambda s: s.position)
         offset_ms = 0
+
         for source in ordered:
             source.offset_ms = offset_ms
             offset_ms = (

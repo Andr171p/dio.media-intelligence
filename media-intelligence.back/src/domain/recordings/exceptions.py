@@ -1,5 +1,3 @@
-"""Доменные ошибки записи и её источников."""
-
 from ddf.domain.exceptions import InvalidStateError, InvariantViolationError
 
 

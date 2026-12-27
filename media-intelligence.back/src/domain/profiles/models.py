@@ -96,8 +96,10 @@ class AnalysisProfileVersion(AggregateRoot):
 
     profile_id: UUID
     organization_id: UUID
+
     version_number: int
     format_version: str
     compiler_version: str
+
     config: Mapping[str, object]
     compiled: Mapping[str, object]
