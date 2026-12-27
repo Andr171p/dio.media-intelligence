@@ -1,9 +1,9 @@
 from enum import StrEnum
 
+from src.domain.types import EffortTier
+
 
 class RecordingStatus(StrEnum):
-    """Жизненный цикл подготовки логической записи."""
-
     DRAFT = "draft"
     UPLOADING = "uploading"
     PROCESSING = "processing"
@@ -15,21 +15,54 @@ class RecordingStatus(StrEnum):
     def is_terminal(self) -> bool:
         return self in {self.READY, self.PARTIAL, self.FAILED}
 
+    @property
+    def is_usable(self) -> bool:
+        """Готова ли запись для просмотра, субтитров и запуска анализа."""
+
+        return self in {self.READY, self.PARTIAL}
+
 
 class SourceOrigin(StrEnum):
-    """Откуда появился исходный материал записи."""
-
     UPLOAD = "upload"
     CATALOG = "catalog"
     CONNECTOR = "connector"
 
 
 class CaptureMode(StrEnum):
-    """Режим захвата источника:
-
-    - ``BATCH`` - готовый файл;
-    - ``LIVE`` - потоковая запись (трансляции, в будущем).
-    """
+    """Режим захвата источника: готовый файл (``BATCH``) или потоковая запись (``LIVE``)."""
 
     BATCH = "batch"
     LIVE = "live"
+
+
+class PreparationStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+    @property
+    def is_terminal(self) -> bool:
+        return self in {self.SUCCEEDED, self.FAILED, self.CANCELLED}
+
+
+class PreparationStage(StrEnum):
+    QUEUED = "queued"
+    PLANNING = "planning"
+    PROCESSING_MEDIA = "processing_media"
+    IMPORTING_TIMELINE = "importing_timeline"
+    BUILDING_SUBTITLES = "building_subtitles"
+    RESOLVING_SPEAKERS = "resolving_speakers"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+__all__ = [
+    "CaptureMode",
+    "EffortTier",
+    "PreparationStage",
+    "PreparationStatus",
+    "RecordingStatus",
+    "SourceOrigin",
+]

@@ -2,10 +2,10 @@ from enum import StrEnum
 
 
 class ParticipantPresence(StrEnum):
-    """Тип присутствия участника на записи:
+    """Тип присутствия человека в контексте записи:
 
-    - ``ATTENDEE`` - фактически был на записи, даже если ничего не сказал;
-    - ``MENTIONED_ONLY`` - только упоминался в разговоре.
+    - ``ATTENDEE`` — фактически присутствовал на встрече (включая молчаливых участников на плитках ВКС);
+    - ``MENTIONED_ONLY`` — не присутствовал, но упоминался в разговоре или документах на экране.
     """
 
     ATTENDEE = "attendee"
@@ -13,13 +13,6 @@ class ParticipantPresence(StrEnum):
 
 
 class ParticipantOrigin(StrEnum):
-    """Авто-матчинг участников:
-
-    - ``AUTOMATIC`` - автоматический матчинг системой;
-    - ``USER`` - ручной ввод пользователя;
-    - ``CONNECTOR`` - получен из внешних доверенных источников.
-    """
-
     AUTOMATIC = "automatic"
     USER = "user"
     CONNECTOR = "connector"

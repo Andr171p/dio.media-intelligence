@@ -1,5 +1,3 @@
-"""Снимок входа и агрегат запуска анализа."""
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,12 +15,12 @@ from .events import (
     AnalysisStarted,
 )
 from .exceptions import AnalysisInvariantError, InvalidAnalysisStateError
-from .types import AnalysisStatus
+from .types import AnalysisStatus, EffortTier
 
 
 @dataclass(frozen=True, slots=True)
 class AnalysisInput:
-    """Неизменяемый снимок входа одного анализа: запись и закреплённые ревизии."""
+    """Неизменяемый снимок одной записи на входе анализа: ревизии шкалы и состава спикеров."""
 
     recording_id: UUID
     timeline_revision_id: UUID
@@ -37,6 +35,7 @@ class AnalysisRun(AggregateRoot):
     requested_by: UUID
     profile_version_id: UUID
     requested_recording_ids: tuple[UUID, ...]
+    effort: EffortTier = EffortTier.BALANCED
 
     inputs: tuple[AnalysisInput, ...] = ()
     user_context: Mapping[str, object] = field(default_factory=dict)
@@ -74,21 +73,23 @@ class AnalysisRun(AggregateRoot):
         cache_key: str,
         now: datetime,
     ) -> None:
-        self._require_status(AnalysisStatus.PENDING)
+        if self.status not in {AnalysisStatus.WAITING_INPUTS, AnalysisStatus.PENDING}:
+            raise InvalidAnalysisStateError(
+                f"Cannot freeze inputs while analysis is {self.status.value!r}.",
+            )
 
         if self.inputs:
             raise InvalidAnalysisStateError("Analysis inputs are already frozen.")
 
         frozen = tuple(inputs)
-
         self._ensure_inputs_match_request(frozen)
 
         self.inputs = frozen
         self.model_snapshot = dict(model_snapshot)
         self.policy_snapshot = dict(policy_snapshot)
         self.cache_key = cache_key
-
-        self._touch(now)
+        self.status = AnalysisStatus.PENDING
+        self.updated_at = now
 
     def start(self, *, now: datetime) -> None:
         self._require_status(AnalysisStatus.PENDING)
@@ -101,13 +102,8 @@ class AnalysisRun(AggregateRoot):
 
         self.status = AnalysisStatus.RUNNING
         self.started_at = now
-        self._touch(now)
+        self.updated_at = now
         self.register_event(AnalysisStarted(analysis_run_id=self.id, occurred_on=now))
-
-    def save_checkpoint(self, *, checkpoint: Mapping[str, object], now: datetime) -> None:
-        self._require_status(AnalysisStatus.RUNNING)
-        self.checkpoint = dict(checkpoint)
-        self._touch(now)
 
     def request_cancellation(self, *, now: datetime) -> bool:
         if self.status.is_terminal:
@@ -117,9 +113,9 @@ class AnalysisRun(AggregateRoot):
             return False
 
         self.cancellation_requested_at = now
-        self._touch(now)
+        self.updated_at = now
 
-        if self.status is AnalysisStatus.PENDING:
+        if self.status in {AnalysisStatus.WAITING_INPUTS, AnalysisStatus.PENDING}:
             self._finish(AnalysisStatus.CANCELLED, now)
             self.register_event(AnalysisCancelled(analysis_run_id=self.id, occurred_on=now))
             return True
@@ -147,39 +143,98 @@ class AnalysisRun(AggregateRoot):
     def complete(self, *, now: datetime) -> None:
         self._require_running_without_cancellation()
         self._finish(AnalysisStatus.COMPLETED, now)
-        self.register_event(AnalysisCompleted(analysis_run_id=self.id, occurred_on=now))
+        self.register_event(
+            AnalysisCompleted(
+                analysis_run_id=self.id,
+                organization_id=self.organization_id,
+                requested_by=self.requested_by,
+                profile_version_id=self.profile_version_id,
+                occurred_on=now,
+            ),
+        )
 
     def complete_partial(self, *, limitation: Mapping[str, object], now: datetime) -> None:
         self._require_running_without_cancellation()
         self.limitation = dict(limitation)
         self._finish(AnalysisStatus.PARTIAL, now)
-        self.register_event(AnalysisPartial(analysis_run_id=self.id, occurred_on=now))
+        self.register_event(
+            AnalysisPartial(
+                analysis_run_id=self.id,
+                organization_id=self.organization_id,
+                requested_by=self.requested_by,
+                profile_version_id=self.profile_version_id,
+                occurred_on=now,
+            ),
+        )
 
     def fail(self, *, failure_code: str, now: datetime) -> None:
         if self.status is AnalysisStatus.FAILED:
             return
 
-        if self.status not in {AnalysisStatus.PENDING, AnalysisStatus.RUNNING}:
+        if self.status not in {AnalysisStatus.WAITING_INPUTS, AnalysisStatus.PENDING, AnalysisStatus.RUNNING}:
             raise InvalidAnalysisStateError(f"Cannot fail analysis in status {self.status.value!r}.")
 
         self.failure_code = failure_code
         self._finish(AnalysisStatus.FAILED, now)
-        self.register_event(AnalysisFailed(analysis_run_id=self.id, occurred_on=now))
+        self.register_event(
+            AnalysisFailed(
+                analysis_run_id=self.id,
+                organization_id=self.organization_id,
+                requested_by=self.requested_by,
+                failure_code=failure_code,
+                occurred_on=now,
+            ),
+        )
 
-    def resume(self, *, now: datetime) -> None:
+    def can_resume_with(
+        self,
+        *,
+        current_inputs: Sequence[AnalysisInput],
+        profile_version_id: UUID,
+        model_snapshot: Mapping[str, object],
+        policy_snapshot: Mapping[str, object],
+    ) -> bool:
+        """Проверяет, что входные ревизии записей, версия профиля, модели и политика не изменились."""
+
+        if self.status not in {AnalysisStatus.CANCELLED, AnalysisStatus.FAILED} or not self.inputs:
+            return False
+
+        return (
+            tuple(current_inputs) == self.inputs
+            and profile_version_id == self.profile_version_id
+            and dict(model_snapshot) == dict(self.model_snapshot)
+            and dict(policy_snapshot) == dict(self.policy_snapshot)
+        )
+
+    def resume(
+        self,
+        *,
+        current_inputs: Sequence[AnalysisInput],
+        profile_version_id: UUID,
+        model_snapshot: Mapping[str, object],
+        policy_snapshot: Mapping[str, object],
+        now: datetime,
+    ) -> None:
         if self.status not in {AnalysisStatus.CANCELLED, AnalysisStatus.FAILED}:
             raise InvalidAnalysisStateError(f"Cannot resume analysis in status {self.status.value!r}.")
 
         if not self.inputs:
             raise InvalidAnalysisStateError("Cannot resume analysis without frozen inputs.")
 
+        if not self.can_resume_with(
+            current_inputs=current_inputs,
+            profile_version_id=profile_version_id,
+            model_snapshot=model_snapshot,
+            policy_snapshot=policy_snapshot,
+        ):
+            raise AnalysisInvariantError("Cannot resume analysis because input snapshot or execution policy changed.")
+
         self.status = AnalysisStatus.RUNNING
         self.cancellation_requested_at = None
         self.failure_code = None
         self.finished_at = None
         self.limitation = None
-
-        self._touch(now)
+        self.updated_at = now
         self.register_event(AnalysisResumed(analysis_run_id=self.id, occurred_on=now))
 
     def _ensure_inputs_match_request(self, inputs: Sequence[AnalysisInput]) -> None:
@@ -201,8 +256,4 @@ class AnalysisRun(AggregateRoot):
     def _finish(self, status: AnalysisStatus, now: datetime) -> None:
         self.status = status
         self.finished_at = now
-        self._touch(now)
-
-    def _touch(self, now: datetime) -> None:
         self.updated_at = now
-        self.version += 1

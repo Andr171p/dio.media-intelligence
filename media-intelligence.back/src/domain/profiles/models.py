@@ -1,5 +1,3 @@
-"""Профиль анализа и его неизменяемая опубликованная версия."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,7 +12,7 @@ from .types import ProfileDraftStatus
 
 @dataclass(kw_only=True)
 class AnalysisProfile(AggregateRoot):
-    """Настраиваемый сценарий анализа. Черновик можно менять до публикации."""
+    """Настраиваемый сценарий анализа. Изменение черновика сбрасывает статус валидации."""
 
     organization_id: UUID
     created_by: UUID
@@ -36,18 +34,18 @@ class AnalysisProfile(AggregateRoot):
             self.title = title
 
         self.draft_status = ProfileDraftStatus.DRAFT
-        self._touch(now)
+        self.updated_at = now
 
     def mark_validated(self, *, now: datetime) -> None:
         self.draft_status = ProfileDraftStatus.VALIDATED
-        self._touch(now)
+        self.updated_at = now
 
     def mark_previewed(self, *, now: datetime) -> None:
         if self.draft_status is ProfileDraftStatus.DRAFT:
             raise InvalidProfileStateError("Cannot preview a profile that has not been validated.")
 
         self.draft_status = ProfileDraftStatus.PREVIEWED
-        self._touch(now)
+        self.updated_at = now
 
     def publish(
         self,
@@ -74,7 +72,7 @@ class AnalysisProfile(AggregateRoot):
         )
         self.current_version_id = published.id
         self.current_version_number = version_number
-        self._touch(now)
+        self.updated_at = now
         self.register_event(
             AnalysisProfilePublished(
                 profile_id=self.id,
@@ -84,10 +82,6 @@ class AnalysisProfile(AggregateRoot):
             ),
         )
         return published
-
-    def _touch(self, now: datetime) -> None:
-        self.updated_at = now
-        self.version += 1
 
 
 @dataclass(kw_only=True)

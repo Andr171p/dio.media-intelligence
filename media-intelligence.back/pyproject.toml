@@ -7,6 +7,7 @@ dependencies = [
     "aiohttp>=3.14.5",
     "alembic>=1.20.1",
     "ijson>=3.6.0",
+    "openai>=3.65.0",
     "py-ddd-framework[observability,sqlalchemy]",
     "python-dotenv>=1.2.4",
     "temporalio>=1.38.0",
@@ -212,5 +213,8 @@ ignore_names = [
     "head",
 ]
 
+[dependency-groups]
+dev = ["mypy>=1.20.2,<2", "ruff>=0.17.6,<1"]
+
 [tool.uv.sources]
-py-ddd-framework = { git = "https://github.com/Andr171p/py-ddd-framework.git" }
+py-ddd-framework = { git = "https://github.com/Andr171p/py-ddd-framework.git", rev = "869bf5ce86dd5a76cf833afe917140fa52ae9134" }

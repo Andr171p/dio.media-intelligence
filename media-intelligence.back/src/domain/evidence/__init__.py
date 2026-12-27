@@ -1,6 +1,5 @@
-"""Проверяемые источники, которыми подтверждаются выводы анализа."""
-
+from .exceptions import EvidenceInvariantError
 from .models import Evidence
 from .types import EvidenceKind
 
-__all__ = ["Evidence", "EvidenceKind"]
+__all__ = ["Evidence", "EvidenceInvariantError", "EvidenceKind"]

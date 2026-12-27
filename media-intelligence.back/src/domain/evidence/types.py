@@ -1,14 +1,9 @@
-"""Виды доказательств. Каждый вид требует своего способа извлечения и проверки."""
-
 from enum import StrEnum
 
 
 class EvidenceKind(StrEnum):
-    """Тип проверяемого источника."""
-
-    TRANSCRIPT = "transcript"
+    TRANSCRIPT_QUOTE = "transcript_quote"
     FRAME = "frame"
-    AUDIO_RANGE = "audio_range"
-    VIDEO_RANGE = "video_range"
-    OCR = "ocr"
+    OCR_REGION = "ocr_region"
     VISUAL_OBSERVATION = "visual_observation"
+    MEDIA_RANGE = "media_range"

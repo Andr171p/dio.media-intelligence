@@ -1,5 +1,3 @@
-"""Постоянное доказательство, на которое ссылаются выводы анализа."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from uuid import UUID
@@ -12,13 +10,19 @@ from .types import EvidenceKind
 
 @dataclass(kw_only=True)
 class Evidence(AggregateRoot):
-    """Проверяемый источник: цитата, кадр, OCR или диапазон записи."""
+    """Единый проверяемый источник факта внутри ревизии ``Timeline``.
 
+    Переиспользуется как для подтверждения идентификации участников/спикеров,
+    так и для подтверждения бизнес-выводов ``Finding``.
+    """
+
+    organization_id: UUID
     recording_id: UUID
     source_id: UUID
     timeline_revision_id: UUID
 
     kind: EvidenceKind
+    content_hash: str
 
     start_ms: int
     end_ms: int | None = None

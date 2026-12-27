@@ -3,6 +3,7 @@ from uuid import UUID
 
 from .events import RecordingCreated
 from .models import Recording
+from .types import EffortTier
 
 
 def create_recording(
@@ -10,20 +11,20 @@ def create_recording(
     organization_id: UUID,
     created_by: UUID,
     title: str,
-    description: str | None = None,
+    context: str | None = None,
     recorded_on: datetime | None = None,
     language: str | None = None,
+    effort: EffortTier = EffortTier.BALANCED,
     now: datetime,
 ) -> Recording:
-    """Создаёт черновик записи и регистрирует ``RecordingCreated``."""
-
     recording = Recording(
         organization_id=organization_id,
         created_by=created_by,
         title=title,
-        description=description,
+        context=context,
         recorded_on=recorded_on,
         language=language,
+        effort=effort,
         created_at=now,
         updated_at=now,
     )

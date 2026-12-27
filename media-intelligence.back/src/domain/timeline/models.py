@@ -1,5 +1,3 @@
-"""Ревизия ``Timeline``, элемент шкалы и правка расшифровки."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -14,7 +12,7 @@ from .types import TimelineItemKind, TimelineRevisionStatus
 
 @dataclass(kw_only=True)
 class TimelineRevision(AggregateRoot):
-    """Неизменяемый снимок нормализованного содержимого записи после публикации."""
+    """Неизменяемый после публикации снимок нормализованной временной шкалы записи."""
 
     recording_id: UUID
     organization_id: UUID
@@ -24,12 +22,10 @@ class TimelineRevision(AggregateRoot):
 
     def publish(self, *, now: datetime) -> None:
         if self.status not in {TimelineRevisionStatus.BUILDING, TimelineRevisionStatus.LIVE}:
-            raise InvalidTimelineStateError(
-                f"Cannot publish Timeline revision in status {self.status.value!r}.",
-            )
+            raise InvalidTimelineStateError(f"Cannot publish Timeline revision in status {self.status.value!r}.")
 
         self.status = TimelineRevisionStatus.READY
-        self._touch(now)
+        self.updated_at = now
 
         self.register_event(
             TimelineRevisionPublished(
@@ -44,7 +40,7 @@ class TimelineRevision(AggregateRoot):
             raise InvalidTimelineStateError(f"Cannot fail Timeline revision in status {self.status.value!r}.")
 
         self.status = TimelineRevisionStatus.FAILED
-        self._touch(now)
+        self.updated_at = now
 
         self.register_event(
             TimelineRevisionFailed(
@@ -56,23 +52,15 @@ class TimelineRevision(AggregateRoot):
 
     def mark_live(self, *, now: datetime) -> None:
         if self.status is not TimelineRevisionStatus.BUILDING:
-            raise InvalidTimelineStateError(
-                f"Cannot mark Timeline revision live from status {self.status.value!r}.",
-            )
+            raise InvalidTimelineStateError(f"Cannot mark Timeline revision live from status {self.status.value!r}.")
 
         self.status = TimelineRevisionStatus.LIVE
-        self._touch(now)
-
-    def _touch(self, now: datetime) -> None:
-        """Монотонно увеличивает версию агрегата."""
-
         self.updated_at = now
-        self.version += 1
 
 
 @dataclass(kw_only=True)
 class TimelineRevisionSource(Entity):
-    """Снимок источника, зафиксированный в ревизии ``Timeline``: место на шкале и артефакты обработки."""
+    """Снимок источника внутри ревизии ``Timeline``: смещение, артефакты Media и overlaps чанков."""
 
     timeline_revision_id: UUID
     source_id: UUID
@@ -85,10 +73,23 @@ class TimelineRevisionSource(Entity):
     transcript_asset_id: UUID | None = None
     timeline_asset_id: UUID | None = None
 
+    speaker_overlaps: tuple[Mapping[str, object], ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.offset_ms < 0:
+            raise TimelineInvariantError("Source offset cannot be negative.")
+
+        if self.duration_ms is not None and self.duration_ms <= 0:
+            raise TimelineInvariantError("Source duration must be greater than zero.")
+
 
 @dataclass(kw_only=True)
 class TimelineItem(Entity):
-    """Элемент шкалы: речь, визуальное наблюдение или пропуск обработки."""
+    """Наблюдение на временной шкале.
+
+    ``speaker_key`` хранит сырую техническую метку из артефакта Media;
+    отображаемое имя участника разрешается динамически через ``SpeakerRevision``.
+    """
 
     timeline_revision_id: UUID
     recording_id: UUID

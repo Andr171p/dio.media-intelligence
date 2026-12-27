@@ -1,23 +1,35 @@
-"""Логическая запись пользователя и её исходные материалы."""
-
 from . import logic
 from .events import (
     RecordingCreated,
-    RecordingPreparationCompleted,
-    RecordingPreparationFailed,
+    RecordingFailed,
     RecordingPreparationStarted,
+    RecordingReady,
     RecordingSourceAttached,
 )
-from .models import Recording, RecordingSource
-from .types import CaptureMode, RecordingStatus, SourceOrigin
+from .exceptions import InvalidRecordingStateError, RecordingInvariantError
+from .models import Recording, RecordingPreparation, RecordingSource
+from .types import (
+    CaptureMode,
+    EffortTier,
+    PreparationStage,
+    PreparationStatus,
+    RecordingStatus,
+    SourceOrigin,
+)
 
 __all__ = [
     "CaptureMode",
+    "EffortTier",
+    "InvalidRecordingStateError",
+    "PreparationStage",
+    "PreparationStatus",
     "Recording",
     "RecordingCreated",
-    "RecordingPreparationCompleted",
-    "RecordingPreparationFailed",
+    "RecordingFailed",
+    "RecordingInvariantError",
+    "RecordingPreparation",
     "RecordingPreparationStarted",
+    "RecordingReady",
     "RecordingSource",
     "RecordingSourceAttached",
     "RecordingStatus",
