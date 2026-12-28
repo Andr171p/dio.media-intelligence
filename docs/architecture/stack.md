@@ -54,27 +54,33 @@ src/
     analysis/        # AnalysisRun, AnalysisInput
     findings/        # Finding, FindingEvidence
   application/
-    agent/           # LlmClient порт, AgentRuntime, ToolRegistry, AliasRegistry, EvidenceMaterializer
-    recordings/      # CRUD и доступ к карточкам записей
-    preparation/     # PreparationPlanner, RecordingPreparation, реакция на события Media
+    agentic/         # LlmClient порт, AgentRuntime, ToolRegistry, AliasRegistry, EvidenceMaterializer
+    recordings/      # CRUD, builders и доступ к карточкам записей
+    preparation/     # PreparationPlanner, RecordingPreparation, реакция на события Media, PreparationSignaler
     timeline/        # Потоковый импорт артефактов и чтение окон со спикерами
     participants/    # Склейка speaker_overlaps, SpeakerResolutionAgent, TalkStats, ручные правки
     subtitles/       # SubtitleSegmenter (0 токенов), перевод субтитров, экспорт VTT/SRT/JSON
     profiles/        # DSL конфигурации и ProfileCompiler
     analysis/        # ExecutionPlanner, разбор окон, исследование и валидация результатов
     submissions/     # Пакетный запуск: N записей + переводы субтитров + K анализов
-    progress/        # ProgressTracker (агрегация этапов -> RedisCache + RealtimePublisher)
+    progress/        # ProgressTracker порт (LocalProxy) и расчёт снимков ProgressSnapshot
     directory/       # Порт OrganizationUserDirectory для поиска сотрудников в IAM/Desk
   infra/
-    database/        # SQLAlchemy ORM, DataMappers, репозитории, EventStore, Outbox
-    brokers/         # FastStream RabbitMQ consumer (dios.events) и publisher
-    realtime/        # Интеграция ddf.infra.realtime с ConnectionManager
-    cache/           # Конфигурация ddf.infra.cache (Redis / MultiLevel)
-    limits/          # Конфигурация ConcurrencyLimiter и RedisRateLimiter
+    database/        # SQLAlchemy ORM, DataMappers, репозитории, session.py, EventStore, Outbox
+    brokers/         # Исходящий RabbitMQ publisher в шину dios.events
+    progress/        # Реализации ProgressTracker (redis/, in_memory/)
+    redis/           # Конфигурация и клиент Redis
+    outbox/          # Outbox relay на LISTEN/NOTIFY PostgreSQL
     llm/             # OpenAI-compatible адаптер LlmClient и учёт вызовов
     services/        # HTTP-клиенты dio.media.srv (включая frame_extraction) и DIOS IAM
-    temporal/        # Workflows и activities подготовки, перевода субтитров и анализа
+    temporal/        # Workflows, activities, handlers и TemporalPreparationSignaler
   api/
-    ws/              # WebSocket endpoint на базе ddf.api.ws и RoomResolver
-    routers/         # user/v1, admin/v1, service/v1
+    dependencies/    # FastAPI DI поверх общей сессии БД и синглтон-клиентов
+    routers/         # HTTP и WebSocket (ddf.api.ws) маршруты user/v1, admin/v1, service/v1
+  consumers/
+    dependencies.py  # FastStream DI (faststream.Depends) поверх общего src.infra.database.session.get_db
+    middlewares.py   # Отсев чужих namespace до открытия БД и проброс correlation_id
+    topology.py      # Декларации RabbitExchange и RabbitQueue
+    routers/         # Плоские декларативные подписчики @router.subscriber(...)
+  bootstrap/         # Точки входа процессов: outbox, events_consumer, worker
 ```
