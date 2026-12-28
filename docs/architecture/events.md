@@ -31,7 +31,7 @@ page = await event_store.find(
 
 ### Что MI читает из `dios.events` (`src/consumers`)
 
-Входящие подписчики оформлены как отдельный асинхронный транспортный слой `src/consumers/` на `FastStream` (`RabbitRouter` + `IncomingEnvelope[PayloadDTO]` + `faststream.Depends` поверх общей фабрики `get_db`, без связи с процессом `FastAPI`). Middleware брокера фильтрует `payload.namespace` до резолва зависимостей (чтобы события других сервисов платформы не открывали сессию БД) и пробрасывает `correlation_id` в контекст DDF:
+Входящие подписчики оформлены как отдельный асинхронный транспортный слой `src/consumers/` на `FastStream` (`RabbitRouter` + родной `EventEnvelope[PayloadDTO]` из DDF + `faststream.Depends` со своим пулом БД и FastStream `lifespan`, запуск через `src/bootstrap/broker.py`). `MediaEventsMiddleware` фильтрует `payload.namespace` до резолва зависимостей (чтобы события других сервисов платформы не открывали сессию БД) и пробрасывает `correlation_id` в контекст DDF:
 
 - **Терминальные и стартовые события `dio.media.srv`:** `media.asset.ready|rejected|deleted`, `media.processing.job.started|succeeded|failed|cancelled` -> durable-подписчики вызывают команды `application/preparation`, обновляющие состояние `media_jobs`, и через порт `PreparationSignaler` идемпотентно отправляют **Temporal Signal** в ожидающий workflow подготовки.
 - **События прогресса `dio.media.srv`:** `media.processing.job.progressed` -> эфемерный подписчик (`durable=False, auto_delete=True, AckPolicy.ACK_FIRST`) пересчитывает агрегированный прогресс записи в `ProgressTracker` без записи в PostgreSQL.

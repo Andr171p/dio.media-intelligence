@@ -229,4 +229,4 @@ dev = [
 ]
 
 [tool.uv.sources]
-py-ddd-framework = { git = "https://github.com/Andr171p/py-ddd-framework.git", rev = "869bf5ce86dd5a76cf833afe917140fa52ae9134" }
+py-ddd-framework = { git = "https://github.com/Andr171p/py-ddd-framework.git", rev = "b32440960586ac3d81f53a43e641b785ce90ce90" }

@@ -66,21 +66,25 @@ src/
     progress/        # ProgressTracker порт (LocalProxy) и расчёт снимков ProgressSnapshot
     directory/       # Порт OrganizationUserDirectory для поиска сотрудников в IAM/Desk
   infra/
-    database/        # SQLAlchemy ORM, DataMappers, репозитории, session.py, EventStore, Outbox
+    database/        # SQLAlchemy ORM, DataMappers, репозитории, create_database, EventStore, Outbox
     brokers/         # Исходящий RabbitMQ publisher в шину dios.events
     progress/        # Реализации ProgressTracker (redis/, in_memory/)
     redis/           # Конфигурация и клиент Redis
     outbox/          # Outbox relay на LISTEN/NOTIFY PostgreSQL
     llm/             # OpenAI-compatible адаптер LlmClient и учёт вызовов
     services/        # HTTP-клиенты dio.media.srv (включая frame_extraction) и DIOS IAM
-    temporal/        # Workflows, activities, handlers и TemporalPreparationSignaler
+    temporal/        # Workflows, activities, handlers, dependencies (WorkerRuntime) и TemporalPreparationSignaler
   api/
-    dependencies/    # FastAPI DI поверх общей сессии БД и синглтон-клиентов
+    app.py           # FastAPI приложение и create_app
+    lifespan.py      # Жизненный цикл HTTP/WS ресурсов
+    dependencies/    # FastAPI DI (свой пул db.py, auth.py, media.py, репозитории)
     routers/         # HTTP и WebSocket (ddf.api.ws) маршруты user/v1, admin/v1, service/v1
   consumers/
-    dependencies.py  # FastStream DI (faststream.Depends) поверх общего src.infra.database.session.get_db
-    middlewares.py   # Отсев чужих namespace до открытия БД и проброс correlation_id
+    app.py           # Модульные broker / app, create_rabbit_broker и create_faststream_app
+    lifespan.py      # FastStream lifespan консьюмера (БД, Redis, Temporal signaler)
+    dependencies/    # FastStream DI (свой пул db.py и репозитории на faststream.Depends)
+    middlewares.py   # MediaEventsMiddleware: отсев чужих namespace и проброс correlation_id
     topology.py      # Декларации RabbitExchange и RabbitQueue
-    routers/         # Плоские декларативные подписчики @router.subscriber(...)
-  bootstrap/         # Точки входа процессов: outbox, events_consumer, worker
+    routers/         # Плоские декларативные подписчики @router.subscriber(...) на EventEnvelope[DTO]
+  bootstrap/         # Точки входа процессов: outbox.py, broker.py, workers/ (__main__.py)
 ```

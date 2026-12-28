@@ -21,6 +21,7 @@ async def get_db() -> AsyncIterator[AsyncSession]:
     async with sessionmaker() as session:
         yield session
 
+
 DBSession = Annotated[AsyncSession, Depends(get_db)]
 
 

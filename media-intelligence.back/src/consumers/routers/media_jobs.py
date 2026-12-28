@@ -1,9 +1,9 @@
+from ddf.application.events import EventEnvelope
 from faststream.middlewares import AckPolicy
 from faststream.rabbit import RabbitRouter
 
 from src.application.preparation import MediaJobLifecycleDTO, MediaJobProgressedDTO, commands
 from src.consumers.dependencies import DBSession, PreparationRepositoryDep
-from src.consumers.envelopes import IncomingEnvelope
 from src.consumers.topology import (
     DIOS_EVENTS_EXCHANGE,
     MEDIA_JOB_CANCELLED_QUEUE,
@@ -16,9 +16,13 @@ from src.consumers.topology import (
 router = RabbitRouter()
 
 
-@router.subscriber( MEDIA_JOB_PROGRESSED_QUEUE, DIOS_EVENTS_EXCHANGE, ack_policy=AckPolicy.ACK_FIRST)
+@router.subscriber(
+    MEDIA_JOB_PROGRESSED_QUEUE,
+    DIOS_EVENTS_EXCHANGE,
+    ack_policy=AckPolicy.ACK_FIRST,
+)
 async def on_media_job_progressed(
-    envelope: IncomingEnvelope[MediaJobProgressedDTO],
+    envelope: EventEnvelope[MediaJobProgressedDTO],
     preparation_repository: PreparationRepositoryDep,
 ) -> None:
     await commands.report_media_job_progress(
@@ -29,7 +33,7 @@ async def on_media_job_progressed(
 
 @router.subscriber(MEDIA_JOB_STARTED_QUEUE, DIOS_EVENTS_EXCHANGE)
 async def on_media_job_started(
-    envelope: IncomingEnvelope[MediaJobLifecycleDTO],
+    envelope: EventEnvelope[MediaJobLifecycleDTO],
     preparation_repository: PreparationRepositoryDep,
     db: DBSession,
 ) -> None:
@@ -42,7 +46,7 @@ async def on_media_job_started(
 
 @router.subscriber(MEDIA_JOB_SUCCEEDED_QUEUE, DIOS_EVENTS_EXCHANGE)
 async def on_media_job_succeeded(
-    envelope: IncomingEnvelope[MediaJobLifecycleDTO],
+    envelope: EventEnvelope[MediaJobLifecycleDTO],
     preparation_repository: PreparationRepositoryDep,
     db: DBSession,
 ) -> None:
@@ -56,7 +60,7 @@ async def on_media_job_succeeded(
 
 @router.subscriber(MEDIA_JOB_FAILED_QUEUE, DIOS_EVENTS_EXCHANGE)
 async def on_media_job_failed(
-    envelope: IncomingEnvelope[MediaJobLifecycleDTO],
+    envelope: EventEnvelope[MediaJobLifecycleDTO],
     preparation_repository: PreparationRepositoryDep,
     db: DBSession,
 ) -> None:
@@ -70,7 +74,7 @@ async def on_media_job_failed(
 
 @router.subscriber(MEDIA_JOB_CANCELLED_QUEUE, DIOS_EVENTS_EXCHANGE)
 async def on_media_job_cancelled(
-    envelope: IncomingEnvelope[MediaJobLifecycleDTO],
+    envelope: EventEnvelope[MediaJobLifecycleDTO],
     preparation_repository: PreparationRepositoryDep,
     db: DBSession,
 ) -> None:

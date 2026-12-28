@@ -1,13 +1,10 @@
-import os
-
+from ddf.infra.brokers.rabbit import RabbitConfig
 from faststream.rabbit import ExchangeType, RabbitExchange, RabbitQueue
 
-from src.bootstrap.env import load_backend_env
-
-load_backend_env()
+rabbit_config = RabbitConfig()
 
 DIOS_EVENTS_EXCHANGE = RabbitExchange(
-    os.getenv("RABBIT_EXCHANGE", "dios.events"),
+    rabbit_config.exchange,
     type=ExchangeType.TOPIC,
     durable=True,
 )
@@ -50,4 +47,5 @@ __all__ = [
     "MEDIA_JOB_PROGRESSED_QUEUE",
     "MEDIA_JOB_STARTED_QUEUE",
     "MEDIA_JOB_SUCCEEDED_QUEUE",
+    "rabbit_config",
 ]

@@ -1,28 +1,36 @@
+from typing import Any
+
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+
+from ddf.infra.brokers.rabbit import RabbitConfig
 from faststream import FastStream
 from faststream.rabbit import RabbitBroker
 
-from .middlewares import create_media_events_middleware
+from .lifespan import lifespan as default_lifespan
+from .middlewares import MediaEventsMiddleware
 from .routers import router
+from .topology import rabbit_config as default_rabbit_config
+
+type LifespanFunc = Callable[..., AbstractAsyncContextManager[Any]]
 
 
-def create_consumers_broker(
-    amqp_uri: str | None = None,
+def create_rabbit_broker(config: RabbitConfig | None = None) -> RabbitBroker:
+    resolved = config or default_rabbit_config
+    rabbit_broker = RabbitBroker(resolved.uri, middlewares=(MediaEventsMiddleware,))
+    rabbit_broker.include_router(router)
+    return rabbit_broker
+
+
+def create_faststream_app(
+    rabbit_broker: RabbitBroker | None = None,
     *,
-    media_namespace: str,
-) -> RabbitBroker:
-    middleware = create_media_events_middleware(expected_namespace=media_namespace)
-    broker = RabbitBroker(amqp_uri, middlewares=(middleware,)) if amqp_uri else RabbitBroker(middlewares=(middleware,))
-    broker.include_router(router)
-    return broker
-
-
-def create_consumers_app(
-    amqp_uri: str | None = None,
-    *,
-    media_namespace: str,
+    lifespan: LifespanFunc | None = default_lifespan,
 ) -> FastStream:
-    broker = create_consumers_broker(amqp_uri, media_namespace=media_namespace)
-    return FastStream(broker)
+    return FastStream(rabbit_broker or broker, lifespan=lifespan)
 
 
-__all__ = ["create_consumers_app", "create_consumers_broker"]
+broker = create_rabbit_broker()
+app = create_faststream_app(broker)
+
+__all__ = ["app", "broker", "create_faststream_app", "create_rabbit_broker"]

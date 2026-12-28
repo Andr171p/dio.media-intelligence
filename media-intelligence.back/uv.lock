@@ -1372,7 +1372,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
     { name = "ijson", specifier = ">=3.6.0" },
     { name = "openai", specifier = ">=3.65.0" },
-    { name = "py-ddd-framework", extras = ["observability", "rabbit", "redis", "sqlalchemy"], git = "https://github.com/Andr171p/py-ddd-framework.git?rev=869bf5ce86dd5a76cf833afe917140fa52ae9134" },
+    { name = "py-ddd-framework", extras = ["observability", "rabbit", "redis", "sqlalchemy"], git = "https://github.com/Andr171p/py-ddd-framework.git?rev=b32440960586ac3d81f53a43e641b785ce90ce90" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "temporalio", specifier = ">=1.38.0" },
     { name = "werkzeug", specifier = ">=3.1.9" },
@@ -1961,7 +1961,7 @@ wheels = [
 [[package]]
 name = "py-ddd-framework"
 version = "0.1.0"
-source = { git = "https://github.com/Andr171p/py-ddd-framework.git?rev=869bf5ce86dd5a76cf833afe917140fa52ae9134#869bf5ce86dd5a76cf833afe917140fa52ae9134" }
+source = { git = "https://github.com/Andr171p/py-ddd-framework.git?rev=b32440960586ac3d81f53a43e641b785ce90ce90#b32440960586ac3d81f53a43e641b785ce90ce90" }
 dependencies = [
     { name = "fastapi", extra = ["all"] },
     { name = "msgpack" },
