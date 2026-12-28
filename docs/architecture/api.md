@@ -23,6 +23,8 @@ PATCH  /recordings/{id}
 POST   /recordings/{id}/sources
 POST   /recordings/{id}/preparations
 GET    /recordings/{id}/timeline
+GET    /recordings/{id}/chapters
+GET    /recordings/{id}/chapters.vtt                  # WebVTT chapters для видеоплеера
 GET    /recordings/{id}/events
 
 # Участники, спикеры и сводка времени речи (TalkStats)

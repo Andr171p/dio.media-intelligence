@@ -14,6 +14,7 @@ erDiagram
 
     TIMELINE_REVISION ||--o{ TIMELINE_REVISION_SOURCE : "фиксирует источники и overlaps"
     TIMELINE_REVISION ||--o{ TIMELINE_ITEM : "содержит наблюдения"
+    TIMELINE_REVISION ||--o{ TIMELINE_CHAPTER : "делится на смысловые главы"
     TIMELINE_REVISION ||--o{ EVIDENCE : "якорит доказательства"
     TIMELINE_REVISION ||--o{ SUBTITLE_TRACK : "основа субтитров"
 
@@ -75,6 +76,8 @@ erDiagram
 
 `TimelineItem` — элемент шкалы (`speech`, `visual`, `gap`) с полями быстрого поиска (`start_ms`, `end_ms`, `speaker_key`, `text`) и гибким `payload` (включая `vision.observations`, `vision.limitations` и метаданные `ocr`). Сырой `speaker_key` не переписывается при переименовании людей — отображаемое имя разрешается через `SpeakerRevision`.
 
+`TimelineChapter` — смысловая глава оглавления ревизии (`position`, непрерывный интервал `start_ms..end_ms`, `title`, `summary`, опциональный `preview_item_id` ключевого кадра). Главы формируют навигацию в плеере (как на YouTube) и служат естественными смысловыми границами окон для `AnalysisEngine`.
+
 ### `Evidence` (Единый модуль доказательств)
 
 `Evidence` — проверяемый якорь на факт внутри `(recording_id, timeline_revision_id, source_id)`:
@@ -95,12 +98,14 @@ erDiagram
 - `display_name`, `aliases` (склеенные варианты имени и инициалов), `role_hint`;
 - `user: UserLink | None` — связь с реальным пользователем экосистемы DIOS (`id`, `origin`, `confidence`);
 - `confidence` (`high` | `medium` | `low`), `origin` (`automatic` | `user` | `connector`);
-- `talk_stats: TalkStats | None` — суммарное время речи, доля участия, число реплик и слов.
+- `talk_stats: Mapping[str, object] | None` — суммарное время речи, доля участия, число реплик и слов (валидируется Pydantic-контрактом в `application`; у `mentioned_only` всегда `None`).
 
 `SpeakerCluster` — глобальная голосовая дорожка записи:
 
 - объединяет набор сырых ключей `raw_speaker_keys` из `TimelineItem.speaker_key` (после склейки чанков);
-- ссылается на `participant_id` (при достаточной уверенности или ручном назначении), несёт `binding_confidence`, флаги `accepted` и `is_mixed`, а также собственный `talk_stats`.
+- ссылается на `participant_id` (строго с `presence=attendee`), несёт `binding_confidence`, флаги `accepted` и `is_mixed`, а также `talk_stats: Mapping[str, object] | None`.
+
+Аналитические и диагностические структуры (`talk_stats`, `talk_summary`, `resolution_meta`, `speaker_overlaps`, `media_jobs`, `checkpoint`) намеренно хранятся в домене как `Mapping[str, object]` без лишних DTO-обёрток, а простые обновления полей выполняются в `application` через `ddf.domain.utils.apply_changes` и `update_versioned`.
 
 ### `SubtitleTrack` и `SubtitleCue`
 

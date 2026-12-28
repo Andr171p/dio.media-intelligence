@@ -8,6 +8,7 @@ flowchart TD
     Prep["RecordingPreparationWorkflow (по каждой записи)"]
     TL["Опубликованная TimelineRevision"]
     OrigSub["Оригинальная дорожка SubtitleTrack (0 токенов)"]
+    Chap["Смысловые главы TimelineChapter (параллельно)"]
     Spk["SpeakerResolutionAgent -> SpeakerRevision + TalkStats + Evidence"]
 
     TrSub["SubtitleTranslationWorkflow (перевод на выбранные языки)"]
@@ -16,6 +17,7 @@ flowchart TD
 
     Upload --> Prep --> TL
     TL --> OrigSub --> TrSub
+    TL --> Chap --> Ana
     TL --> Spk
     TL --> Ana
     Spk --> Ana
@@ -32,7 +34,9 @@ flowchart TD
 2. **Событийное ожидание с живым прогрессом:** консьюмер RabbitMQ принимает `media.processing.job.progressed` и обновляет прогресс-бар клиента через `ProgressTracker` и `ddf.realtime`, а при получении `media.processing.job.succeeded` отправляет **Temporal Signal** в workflow.
 3. **Импорт `TimelineRevision`:** потоковое чтение `transcript.json` и `timeline.jsonl` с сохранением смещений `offset_ms`, наблюдений `vision.observations` и матрицы пересечения чанков `speaker_overlaps`.
 4. **Сборка оригинальных субтитров:** детерминированная нарезка `SubtitleCue` по словам и публикация `SubtitleTrack(kind="original")`. Если заказаны переводы — параллельно стартует `SubtitleTranslationWorkflow`.
-5. **Разрешение участников и спикеров:** сшивка локальных дорожек чанков, работа `SpeakerResolutionAgent` (с точечным добором кадров `frame_extraction` и поиском `UserLink` в справочнике сотрудников), материализация `Evidence`, расчёт `TalkStats` и публикация `SpeakerRevision`.
+5. **Параллельное обогащение шкалы (главы + спикеры):**
+   - **смысловые главы (`TimelineChapter`):** быстрая модель по сжатому конспекту речи и сменам сцен экрана формирует непрерывное оглавление в стиле YouTube (сбой этого шага не блокирует готовность записи);
+   - **разрешение участников и спикеров:** сшивка локальных дорожек чанков, работа `SpeakerResolutionAgent` (с точечным добором кадров `frame_extraction` и поиском `UserLink` в справочнике сотрудников), материализация `Evidence`, расчёт `TalkStats` и публикация `SpeakerRevision`.
 6. **Готовность записи:** `Recording` переходит в `ready` (или `partial`), публикует публичное событие `mi.recording.ready` и будит ожидающие `AnalysisWorkflow`.
 
 Начиная с этого момента пользователь уже может полноценно смотреть видео с субтитрами, видеть статистику речи, фильтровать реплики по участникам и корректировать спикеров, даже если запущенный глубокий анализ ещё продолжается.
