@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from pydantic import Field, StringConstraints, PositiveInt
+from pydantic import Field, PositiveInt, StringConstraints
 from pydantic_settings import SettingsConfigDict
 
 from src.infra.services.base import SrvBaseConfig

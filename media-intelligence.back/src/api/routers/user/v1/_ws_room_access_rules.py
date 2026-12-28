@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,7 @@ def access_rule(entity_type: str) -> Callable[[AccessRule], AccessRule]:
     def decorator(rule: AccessRule) -> AccessRule:
         _ACCESS_RULES[entity_type] = rule
         return rule
+
     return decorator
 
 

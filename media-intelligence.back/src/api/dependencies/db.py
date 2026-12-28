@@ -10,11 +10,9 @@ from ddf.infra.outbox.sqlalchemy import SqlAlchemyOutboxStore
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.bootstrap.env import load_backend_env
 from src.infra.database.connection import create_database
 from src.infra.outbox import OUTBOX_CHANNEL
 
-load_backend_env()
 pg_config = PostgresConfig()
 engine, sessionmaker = create_database(pg_config)
 
@@ -22,7 +20,6 @@ engine, sessionmaker = create_database(pg_config)
 async def get_db() -> AsyncIterator[AsyncSession]:
     async with sessionmaker() as session:
         yield session
-
 
 DBSession = Annotated[AsyncSession, Depends(get_db)]
 

@@ -164,6 +164,7 @@ docstring-code-format = true
 
 [tool.mypy]
 python_version = "3.14"
+plugins = ["pydantic.mypy"]
 enable_incomplete_feature = ["TypeForm"]
 files = ["src"]
 mypy_path = "."
@@ -212,6 +213,12 @@ ignore_names = [
     "delete",
     "head",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [dependency-groups]
 dev = [

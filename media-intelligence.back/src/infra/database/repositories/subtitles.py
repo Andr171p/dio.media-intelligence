@@ -116,9 +116,7 @@ class SqlAlchemySubtitleTrackRepository(SqlAlchemyRepository[SubtitleTrack, Subt
 
     async def list_cues(self, track_id: UUID) -> tuple[SubtitleCue, ...]:
         stmt = (
-            select(SubtitleCueOrm)
-            .where(SubtitleCueOrm.track_id == track_id)
-            .order_by(SubtitleCueOrm.cue_index.asc())
+            select(SubtitleCueOrm).where(SubtitleCueOrm.track_id == track_id).order_by(SubtitleCueOrm.cue_index.asc())
         )
         rows = await self._session.scalars(stmt)
         return tuple(_cue_mapper.from_model(row) for row in rows.all())

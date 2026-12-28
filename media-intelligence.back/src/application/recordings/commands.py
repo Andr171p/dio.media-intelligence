@@ -119,9 +119,7 @@ async def update_recording(
     await uow.commit()
 
     progress = (
-        await progress_tracker.get("recording", recording.id)
-        if recording.active_preparation_id is not None
-        else None
+        await progress_tracker.get("recording", recording.id) if recording.active_preparation_id is not None else None
     )
     return build_recording_detail_dto(recording, progress=progress)
 

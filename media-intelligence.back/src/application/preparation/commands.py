@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -6,15 +7,38 @@ from ddf.application.dtos import OffsetPagination, Sort
 from ddf.application.events import EventStore
 from ddf.application.outbox import OutboxStore
 from ddf.application.uow import UnitOfWork
+from ddf.domain.utils import apply_changes
 
 from src.application.auth import AuthUser
 from src.application.common.events import persist_domain_events
-from src.application.progress import initial_recording_progress, progress_tracker
+from src.application.progress import (
+    build_media_progress_snapshot,
+    initial_recording_progress,
+    progress_tracker,
+)
 from src.application.recordings import RecordingPreparationRepository, RecordingRepository, access
 from src.domain.recordings import PreparationStatus, RecordingPreparation, RecordingStatus
 
-from .builders import build_recording_preparation_response
-from .dtos import RecordingPreparationResponse, RequestPreparationDTO
+from .builders import build_recording_preparation_response, format_media_job_progress_message
+from .dtos import (
+    MediaJobLifecycleDTO,
+    MediaJobProgressedDTO,
+    RecordingPreparationResponse,
+    RequestPreparationDTO,
+)
+from .signaler import MediaJobTerminalStatus, preparation_signaler
+
+
+def _patch_media_jobs(
+    media_jobs: tuple[Mapping[str, object], ...],
+    job_id: UUID,
+    **updates: object,
+) -> tuple[dict[str, object], ...]:
+    target = str(job_id)
+    non_null_updates = {key: value for key, value in updates.items() if value is not None}
+    return tuple(
+        {**entry, **non_null_updates} if str(entry.get("job_id")) == target else dict(entry) for entry in media_jobs
+    )
 
 
 async def request_preparation(
@@ -62,7 +86,7 @@ async def request_preparation(
         )
         if existing.items:
             await uow.commit()
-            return build_recording_preparation_response(existing.items[0], progress=...)
+            return build_recording_preparation_response(existing.items[0])
 
     preparation = RecordingPreparation(
         recording_id=recording.id,
@@ -84,4 +108,93 @@ async def request_preparation(
     return build_recording_preparation_response(preparation, progress=snapshot)
 
 
-__all__ = ["request_preparation"]
+async def report_media_job_progress(
+    dto: MediaJobProgressedDTO,
+    *,
+    preparation_repository: RecordingPreparationRepository,
+) -> None:
+    """Обновляет горячий снимок прогресса по эфемерному событию ``dio.media.srv`` без записи в БД."""
+
+    if (preparation := await preparation_repository.find_by_media_job_id(dto.job_id)) is None:
+        return
+
+    if preparation.status.is_terminal:
+        return
+
+    updated_jobs = _patch_media_jobs(
+        preparation.media_jobs,
+        dto.job_id,
+        status="running",
+        phase=dto.phase,
+        completed=dto.completed,
+        total=dto.total,
+    )
+    snapshot = build_media_progress_snapshot(
+        preparation,
+        now=datetime.now(UTC),
+        media_jobs=updated_jobs,
+        message=format_media_job_progress_message(dto),
+    )
+    await progress_tracker.publish(snapshot)
+
+
+async def mark_media_job_started(
+    dto: MediaJobLifecycleDTO,
+    *,
+    preparation_repository: RecordingPreparationRepository,
+    uow: UnitOfWork,
+) -> None:
+    preparation = await preparation_repository.find_by_media_job_id(dto.job_id, for_update=True)
+    if preparation is None or preparation.status.is_terminal:
+        return
+
+    updated_jobs = _patch_media_jobs(preparation.media_jobs, dto.job_id, status="running")
+    apply_changes(preparation, media_jobs=updated_jobs)
+
+    await preparation_repository.update(preparation)
+    await uow.commit()
+
+    snapshot = build_media_progress_snapshot(preparation, now=datetime.now(UTC))
+    await progress_tracker.publish(snapshot)
+
+
+async def finish_media_job(
+    dto: MediaJobLifecycleDTO,
+    *,
+    status: MediaJobTerminalStatus,
+    preparation_repository: RecordingPreparationRepository,
+    uow: UnitOfWork,
+) -> None:
+    if (preparation := await preparation_repository.find_by_media_job_id(dto.job_id, for_update=True)) is None:
+        return
+
+    if not preparation.status.is_terminal:
+        updated_jobs = _patch_media_jobs(
+            preparation.media_jobs,
+            dto.job_id,
+            status=status,
+            failure_code=dto.failure_code,
+        )
+        apply_changes(preparation, media_jobs=updated_jobs)
+        await preparation_repository.update(preparation)
+        await uow.commit()
+
+        snapshot = build_media_progress_snapshot(preparation, now=datetime.now(UTC))
+        await progress_tracker.publish(snapshot)
+
+    await preparation_signaler.notify_media_job_finished(
+        preparation.id,
+        job_id=dto.job_id,
+        asset_id=dto.asset_id,
+        operation=dto.operation,
+        status=status,
+        failure_code=dto.failure_code,
+    )
+
+
+__all__ = [
+    "finish_media_job",
+    "mark_media_job_started",
+    "report_media_job_progress",
+    "request_preparation",
+]

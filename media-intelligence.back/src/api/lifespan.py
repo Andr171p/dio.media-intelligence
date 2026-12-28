@@ -18,7 +18,7 @@ from src.api.health import health_state
 from src.application.auth import Auth
 from src.application.media import bind_media_client
 from src.application.progress import bind_progress_tracker
-from src.infra.progress import RedisProgressTracker
+from src.infra.progress.redis import RedisProgressTracker
 from src.infra.redis import RedisConfig, create_redis
 
 

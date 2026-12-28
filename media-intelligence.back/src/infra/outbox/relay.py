@@ -35,11 +35,11 @@ _PUBLIC_PUBLISH_CONCURRENCY = 16
 
 async def run_outbox_relay() -> None:
     # Импорт всех доменных модулей гарантирует регистрацию классов событий в десериализаторе DDF
-    import src.domain.analysis  # noqa: F401
-    import src.domain.participants  # noqa: F401
-    import src.domain.profiles  # noqa: F401
-    import src.domain.recordings  # noqa: F401
-    import src.domain.subtitles  # noqa: F401
+    import src.domain.analysis
+    import src.domain.participants
+    import src.domain.profiles
+    import src.domain.recordings
+    import src.domain.subtitles
     import src.domain.timeline  # noqa: F401
 
     pg_config = PostgresConfig()

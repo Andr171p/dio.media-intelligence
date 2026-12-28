@@ -1,4 +1,4 @@
-from typing import Protocol
+from typing import Protocol, cast
 
 from collections.abc import AsyncIterator, Mapping
 from contextvars import ContextVar, Token
@@ -16,7 +16,7 @@ class MediaClient(Protocol):
     async def resolve_download(self, asset_id: UUID) -> MediaDownloadGrant:
         """Создаёт временный URL для скачивания объекта."""
 
-    async def stream_asset(self, grant: MediaDownloadGrant) -> AsyncIterator[bytes]: ...
+    def stream_asset(self, grant: MediaDownloadGrant) -> AsyncIterator[bytes]: ...
 
     async def create_processing_job(
         self,
@@ -33,9 +33,12 @@ class MediaClient(Protocol):
 
 _media_client_var: ContextVar[MediaClient] = ContextVar("media_client")
 
-media_client: MediaClient = LocalProxy(
-    _media_client_var,
-    unbound_message="MediaClient is not initialized. Check the FastAPI lifespan or test fixtures.",
+media_client: MediaClient = cast(
+    MediaClient,
+    LocalProxy(
+        _media_client_var,
+        unbound_message="MediaClient is not initialized. Check the FastAPI lifespan or test fixtures.",
+    ),
 )
 
 

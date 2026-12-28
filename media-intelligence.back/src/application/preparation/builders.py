@@ -1,12 +1,20 @@
-from src.application.preparation.dtos import RecordingPreparationResponse
+from src.application.preparation.dtos import MediaJobProgressedDTO, RecordingPreparationResponse
 from src.application.progress import ProgressSnapshot
 from src.domain.recordings import RecordingPreparation
+
+_OPERATION_TITLES: dict[str, str] = {
+    "transcribe": "Распознавание речи",
+    "video_analysis": "Анализ ключевых кадров видео",
+    "ocr": "Распознавание текста на экране",
+    "vision": "Анализ визуальных сцен",
+    "frame_extraction": "Извлечение кадров видео",
+}
 
 
 def build_recording_preparation_response(
     preparation: RecordingPreparation,
     *,
-    progress: ProgressSnapshot,
+    progress: ProgressSnapshot | None = None,
 ) -> RecordingPreparationResponse:
     return RecordingPreparationResponse(
         id=preparation.id,
@@ -26,3 +34,13 @@ def build_recording_preparation_response(
         created_at=preparation.created_at,
         updated_at=preparation.updated_at,
     )
+
+
+def format_media_job_progress_message(dto: MediaJobProgressedDTO) -> str:
+    title = _OPERATION_TITLES.get(dto.operation, f"Обработка ({dto.operation})")
+    if dto.completed is not None and dto.total is not None and dto.total > 0:
+        return f"{title} ({dto.completed} из {dto.total})"
+    return title
+
+
+__all__ = ["build_recording_preparation_response", "format_media_job_progress_message"]

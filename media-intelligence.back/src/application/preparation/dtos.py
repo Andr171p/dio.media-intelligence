@@ -39,3 +39,33 @@ class RecordingPreparationResponse(BaseModel):
     progress: ProgressSnapshot | None = None
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+
+class MediaJobProgressedDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    job_id: UUID
+    asset_id: UUID
+    namespace: str
+    operation: str
+    phase: str
+    completed: int | None = None
+    total: int | None = None
+
+
+class MediaJobLifecycleDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    job_id: UUID
+    asset_id: UUID
+    namespace: str
+    operation: str
+    failure_code: str | None = None
+
+
+__all__ = [
+    "MediaJobLifecycleDTO",
+    "MediaJobProgressedDTO",
+    "RecordingPreparationResponse",
+    "RequestPreparationDTO",
+]

@@ -9,8 +9,7 @@ from src.domain.analysis import AnalysisRun
 from src.domain.findings import Finding, FindingEvidence
 
 
-class AnalysisRunRepository(Repository[AnalysisRun], LockableRepository[AnalysisRun], Protocol):
-    ...
+class AnalysisRunRepository(Repository[AnalysisRun], LockableRepository[AnalysisRun], Protocol): ...
 
 
 class FindingRepository(Repository[Finding], Protocol):

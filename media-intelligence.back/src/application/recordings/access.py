@@ -3,8 +3,9 @@ from uuid import UUID
 from ddf.application.exceptions import NotFoundError
 
 from src.application.auth import Auth
-from src.application.recordings import RecordingRepository
 from src.domain.recordings import Recording
+
+from .repositories import RecordingRepository
 
 
 async def read_owned_recording(

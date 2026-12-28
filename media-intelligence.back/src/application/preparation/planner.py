@@ -9,7 +9,7 @@ type QualityMode = Literal["fast", "balanced", "accuracy"]
 _MODE_WEIGHTS: dict[QualityMode, int] = {mode: i for i, mode in enumerate(get_args(QualityMode))}
 
 
-def _max_mode(*modes: QualityMode) -> QualityMode:
+def _max_mode[ModeT: QualityMode](*modes: ModeT) -> ModeT:
     """Выбирает максимальный режим из представленных.
 
     O(N) так как ранний выход будет медленнее чем ``max`` на C

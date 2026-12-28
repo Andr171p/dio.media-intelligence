@@ -2,7 +2,6 @@ import asyncio
 import logging
 from contextlib import AsyncExitStack
 
-from ddf.infra.database.sqlalchemy import PostgresConfig
 from ddf.infra.realtime.redis import create_redis_realtime_publisher
 from faststream.redis import RedisBroker
 from temporalio.worker import Worker
@@ -12,10 +11,10 @@ from src.bootstrap.observability import process_observability
 
 load_backend_env()
 
-from src.application.media.client import _media_client_var  # noqa: E402
+from src.application.media import bind_media_client  # noqa: E402
 from src.application.progress import bind_progress_tracker  # noqa: E402
-from src.infra.database.connection import create_database  # noqa: E402
-from src.infra.progress import RedisProgressTracker  # noqa: E402
+from src.infra.database.session import engine  # noqa: E402
+from src.infra.progress.redis import RedisProgressTracker  # noqa: E402
 from src.infra.redis import RedisConfig, create_redis  # noqa: E402
 from src.infra.services.media import SrvMediaClient, SrvMediaConfig  # noqa: E402
 from src.infra.temporal import PREPARATION_TASK_QUEUE, TemporalConfig, connect  # noqa: E402
@@ -25,12 +24,10 @@ logger = logging.getLogger(__name__)
 
 
 async def run_worker() -> None:
-    pg_config = PostgresConfig()
     redis_config = RedisConfig()
     media_config = SrvMediaConfig()
     temporal_config = TemporalConfig()
 
-    engine, _sessionmaker = create_database(pg_config)
     redis = create_redis(redis_config)
     redis_broker = RedisBroker(redis_config.uri)
     media_srv_client = SrvMediaClient(media_config)
@@ -46,7 +43,7 @@ async def run_worker() -> None:
             channel=redis_config.realtime_channel,
         )
         bind_progress_tracker(RedisProgressTracker.from_redis(redis, realtime_publisher))
-        _media_client_var.set(media_srv_client)
+        bind_media_client(media_srv_client)
 
         temporal_client = await connect(temporal_config)
         worker = Worker(

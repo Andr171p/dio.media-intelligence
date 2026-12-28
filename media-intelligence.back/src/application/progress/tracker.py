@@ -1,4 +1,4 @@
-from typing import Protocol
+from typing import Protocol, cast
 
 from contextvars import ContextVar, Token
 from uuid import UUID
@@ -17,9 +17,12 @@ class ProgressTracker(Protocol):
 
 _progress_tracker_var: ContextVar[ProgressTracker] = ContextVar("progress_tracker")
 
-progress_tracker: ProgressTracker = LocalProxy(
-    _progress_tracker_var,
-    unbound_message="ProgressTracker is not initialized.",
+progress_tracker: ProgressTracker = cast(
+    ProgressTracker,
+    LocalProxy(
+        _progress_tracker_var,
+        unbound_message="ProgressTracker is not initialized.",
+    ),
 )
 
 

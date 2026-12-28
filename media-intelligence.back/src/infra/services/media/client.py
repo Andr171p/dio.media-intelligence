@@ -14,7 +14,7 @@ from .config import S3_CONNECTOR_LIMIT, S3_CONNECTOR_LIMIT_PER_HOST, S3_DNS_CACH
 class SrvMediaClient(SrvBaseClient):
     def __init__(self, config: SrvMediaConfig) -> None:
         super().__init__(config)
-        self._config = config
+        self._config: SrvMediaConfig = config
         self._s3_session: aiohttp.ClientSession | None = None
 
     @property
