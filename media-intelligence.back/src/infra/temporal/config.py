@@ -1,5 +1,3 @@
-"""Настройки подключения к Temporal и worker подготовки."""
-
 from datetime import timedelta
 
 from pydantic import Field, PositiveInt
@@ -7,8 +5,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class TemporalConfig(BaseSettings):
-    """Адрес Temporal и лимиты worker, читаются из переменных ``TEMPORAL_``."""
-
     model_config = SettingsConfigDict(env_prefix="TEMPORAL_")
 
     address: str = Field(default="localhost:7234", description="Адрес Temporal frontend")

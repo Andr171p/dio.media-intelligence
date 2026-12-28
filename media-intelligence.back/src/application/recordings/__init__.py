@@ -1,13 +1,8 @@
-from . import commands, queries
-from .dtos import AttachSourceDTO, CreateRecordingDTO, RecordingResponse, RecordingSourceResponse
-from .repositories import RecordingRepository
+from . import access
+from .repositories import RecordingPreparationRepository, RecordingRepository
 
 __all__ = [
-    "AttachSourceDTO",
-    "CreateRecordingDTO",
+    "RecordingPreparationRepository",
     "RecordingRepository",
-    "RecordingResponse",
-    "RecordingSourceResponse",
-    "commands",
-    "queries",
+    "access",
 ]

@@ -1,101 +1,49 @@
-"""Выбор операции Media и параметров обработки по типу содержимого источника."""
+from typing import Literal, get_args
 
-from collections.abc import Mapping
+from dataclasses import dataclass
 
-from src.application.media import ProcessingOperation
-from src.domain.recordings import Recording, RecordingSource
+from src.domain import EffortTier
 
-from .dtos import PreparationSourcePlan
-from .exceptions import UnsupportedPreparationSourceError
+type QualityMode = Literal["fast", "balanced", "accuracy"]
 
-_AUDIO_PREFIX = "audio/"
-_VIDEO_PREFIX = "video/"
+_MODE_WEIGHTS: dict[QualityMode, int] = {mode: i for i, mode in enumerate(get_args(QualityMode))}
 
 
-class PreparationPlanner:
-    """Собирает первую версию плана: речь для аудио, видеоанализ для видео."""
+def _max_mode(*modes: QualityMode) -> QualityMode:
+    """Выбирает максимальный режим из представленных.
 
-    def plan_source(self, recording: Recording, source: RecordingSource) -> PreparationSourcePlan:
-        content_type = _content_type(source)
-        language = recording.language
+    O(N) так как ранний выход будет медленнее чем ``max`` на C
+    """
 
-        if content_type.startswith(_AUDIO_PREFIX):
-            return PreparationSourcePlan(
-                source_id=source.id,
-                asset_id=source.asset_id,
-                operation="transcribe",
-                params=_transcription_params(language),
-            )
-
-        if content_type.startswith(_VIDEO_PREFIX):
-            return PreparationSourcePlan(
-                source_id=source.id,
-                asset_id=source.asset_id,
-                operation="video_analysis",
-                params=_video_analysis_params(language),
-            )
-
-        raise UnsupportedPreparationSourceError(source.id, content_type=content_type)
-
-    def plan_recording(self, recording: Recording) -> list[PreparationSourcePlan]:
-        return [self.plan_source(recording, source) for source in recording.sources]
+    return max(modes, key=_MODE_WEIGHTS.__getitem__)
 
 
-def _content_type(source: RecordingSource) -> str:
-    raw = source.meta.get("content_type")
-    if not isinstance(raw, str) or not raw:
-        raise UnsupportedPreparationSourceError(source.id, content_type=None)
-    return raw
+@dataclass(frozen=True, slots=True)
+class MediaCapabilities:
+    diarization: bool
+    video_mode: Literal["fast", "balanced", "accuracy"]
+    max_visual_frames: int
+    ocr_mode: Literal["fast", "accuracy"]
+    vision_mode: Literal["fast", "balanced", "accuracy"]
+
+    def merge_floor(self, floor: MediaCapabilities | None) -> MediaCapabilities:
+        """Поднимает отдельные возможности, если шаблон анализа требует более высокого уровня."""
+
+        if floor is None:
+            return self
+
+        return MediaCapabilities(
+            diarization=self.diarization or floor.diarization,
+            video_mode=_max_mode(self.video_mode, floor.video_mode),
+            max_visual_frames=max(self.max_visual_frames, floor.max_visual_frames),
+            ocr_mode=_max_mode(self.ocr_mode, floor.ocr_mode),
+            vision_mode=_max_mode(self.vision_mode, floor.vision_mode),
+        )
 
 
-def _transcription_params(language: str | None) -> dict[str, object]:
-    params: dict[str, object] = {
-        "profile": "accurate",
-        "word_timestamps": True,
-        "diarization": True,
-    }
-    if language:
-        params["language"] = language
-    return params
-
-
-def _video_analysis_params(language: str | None) -> dict[str, object]:
-    return {
-        "mode": "balanced",
-        "content_type": "general",
-        "failure_policy": "best_effort",
-        "transcription": _transcription_params(language),
-        "ocr": {"mode": "fast"},
-        "vision": {"mode": "balanced"},
-    }
-
-
-def planned_operation(plan: PreparationSourcePlan) -> ProcessingOperation:
-    operation = plan.operation
-    if operation == "transcribe":
-        return "transcribe"
-    if operation == "video_analysis":
-        return "video_analysis"
-    if operation == "ocr":
-        return "ocr"
-    if operation == "vision":
-        return "vision"
-    raise UnsupportedPreparationSourceError(plan.source_id, content_type=operation)
-
-
-def source_jobs_by_id(preparation: Mapping[str, object] | None) -> dict[str, dict[str, object]]:
-    if not preparation:
-        return {}
-
-    jobs = preparation.get("jobs")
-    if not isinstance(jobs, list):
-        return {}
-
-    indexed: dict[str, dict[str, object]] = {}
-    for item in jobs:
-        if isinstance(item, dict) and item.get("sourceId") is not None:
-            indexed[str(item["sourceId"])] = item
-    return indexed
-
-
-__all__ = ["PreparationPlanner", "planned_operation", "source_jobs_by_id"]
+# Декларативная таблица возможностей
+_TIER_CAPABILITIES: dict[EffortTier, MediaCapabilities] = {
+    EffortTier.FAST: MediaCapabilities(False, "fast", 60, "fast", "fast"),
+    EffortTier.BALANCED: MediaCapabilities(True, "balanced", 360, "fast", "balanced"),
+    EffortTier.DEEP: MediaCapabilities(True, "accuracy", 900, "accuracy", "accuracy"),
+}
