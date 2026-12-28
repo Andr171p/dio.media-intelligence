@@ -22,7 +22,9 @@ class TimelineRevision(AggregateRoot):
 
     def publish(self, *, now: datetime) -> None:
         if self.status not in {TimelineRevisionStatus.BUILDING, TimelineRevisionStatus.LIVE}:
-            raise InvalidTimelineStateError(f"Cannot publish Timeline revision in status {self.status.value!r}.")
+            raise InvalidTimelineStateError(
+                f"Cannot publish Timeline revision in status {self.status.value!r}.",
+            )
 
         self.status = TimelineRevisionStatus.READY
         self.updated_at = now
@@ -52,7 +54,9 @@ class TimelineRevision(AggregateRoot):
 
     def mark_live(self, *, now: datetime) -> None:
         if self.status is not TimelineRevisionStatus.BUILDING:
-            raise InvalidTimelineStateError(f"Cannot mark Timeline revision live from status {self.status.value!r}.")
+            raise InvalidTimelineStateError(
+                f"Cannot mark Timeline revision live from status {self.status.value!r}.",
+            )
 
         self.status = TimelineRevisionStatus.LIVE
         self.updated_at = now
@@ -112,3 +116,29 @@ class TimelineItem(Entity):
 
         if self.end_ms is not None and self.end_ms < self.start_ms:
             raise TimelineInvariantError("Timeline item end cannot be earlier than start.")
+
+
+@dataclass(kw_only=True)
+class TimelineChapter(Entity):
+    """Смысловая глава (раздел оглавления) внутри ревизии ``Timeline``."""
+
+    timeline_revision_id: UUID
+    recording_id: UUID
+
+    position: int
+    start_ms: int
+    end_ms: int
+
+    title: str
+    summary: str | None = None
+    preview_item_id: UUID | None = None
+
+    def __post_init__(self) -> None:
+        if self.position < 0:
+            raise TimelineInvariantError("Chapter position cannot be negative.")
+
+        if self.start_ms < 0:
+            raise TimelineInvariantError("Chapter start cannot be negative.")
+
+        if self.end_ms <= self.start_ms:
+            raise TimelineInvariantError("Chapter end must be greater than start.")

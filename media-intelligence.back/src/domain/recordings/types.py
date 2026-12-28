@@ -53,6 +53,7 @@ class PreparationStage(StrEnum):
     PROCESSING_MEDIA = "processing_media"
     IMPORTING_TIMELINE = "importing_timeline"
     BUILDING_SUBTITLES = "building_subtitles"
+    BUILDING_CHAPTERS = "building_chapters"
     RESOLVING_SPEAKERS = "resolving_speakers"
     COMPLETED = "completed"
     FAILED = "failed"

@@ -1,10 +1,13 @@
-from .events import TimelineRevisionFailed, TimelineRevisionPublished
+from . import logic
+from .events import TimelineChaptersPublished, TimelineRevisionFailed, TimelineRevisionPublished
 from .exceptions import InvalidTimelineStateError, TimelineInvariantError
-from .models import TimelineItem, TimelineRevision, TimelineRevisionSource
+from .models import TimelineChapter, TimelineItem, TimelineRevision, TimelineRevisionSource
 from .types import TimelineItemKind, TimelineRevisionStatus
 
 __all__ = [
     "InvalidTimelineStateError",
+    "TimelineChapter",
+    "TimelineChaptersPublished",
     "TimelineInvariantError",
     "TimelineItem",
     "TimelineItemKind",
@@ -13,4 +16,5 @@ __all__ = [
     "TimelineRevisionPublished",
     "TimelineRevisionSource",
     "TimelineRevisionStatus",
+    "logic",
 ]

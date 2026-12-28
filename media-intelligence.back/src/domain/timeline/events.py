@@ -20,3 +20,12 @@ class TimelineRevisionFailed(Event):
 
     recording_id: UUID
     timeline_revision_id: UUID
+
+
+@dataclass(frozen=True, kw_only=True)
+class TimelineChaptersPublished(Event):
+    event_type: ClassVar[str] = "mi.timeline.chapters_published"
+
+    recording_id: UUID
+    timeline_revision_id: UUID
+    chapters_count: int
