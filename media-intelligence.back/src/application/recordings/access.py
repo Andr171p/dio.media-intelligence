@@ -14,7 +14,7 @@ async def read_owned_recording(
     recording_repository: RecordingRepository,
     for_update: bool = False,
 ) -> Recording:
-    """Получить свои записи."""
+    """Получить свою запись."""
 
     read = recording_repository.read_for_update if for_update else recording_repository.read
 

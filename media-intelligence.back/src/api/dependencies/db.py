@@ -2,8 +2,10 @@ from typing import Annotated
 
 from collections.abc import AsyncIterator
 
+from ddf.application.events import EventStore
 from ddf.application.outbox import OutboxStore
 from ddf.infra.database.sqlalchemy import PostgresConfig
+from ddf.infra.events.sqlalchemy import SqlAlchemyEventStore
 from ddf.infra.outbox.sqlalchemy import SqlAlchemyOutboxStore
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,4 +33,11 @@ def get_outbox(session: DBSession) -> OutboxStore:
 
 OutboxDep = Annotated[OutboxStore, Depends(get_outbox)]
 
-__all__ = ["DBSession", "OutboxDep", "engine", "sessionmaker"]
+
+def get_event_store(session: DBSession) -> EventStore:
+    return SqlAlchemyEventStore(session)
+
+
+EventStoreDep = Annotated[EventStore, Depends(get_event_store)]
+
+__all__ = ["DBSession", "EventStoreDep", "OutboxDep", "engine", "sessionmaker"]

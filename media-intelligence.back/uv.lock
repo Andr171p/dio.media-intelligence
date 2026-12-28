@@ -17,6 +17,19 @@ wheels = [
 ]
 
 [[package]]
+name = "aio-pika"
+version = "10.2.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiormq" },
+    { name = "yarl" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/28/7b0712949837b2b81e1a82495824dfa32c37c600e6e5ef9842e9a86292b7/aio_pika-10.2.8.tar.gz", hash = "sha256:59d0cbd18be817156fd3f1b675c8409e716cd55f78723eae79a66f0adf066b42", size = 99561, upload-time = "2026-12-26T14:25:07.057Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/15/029f974843d32d2eece18e525b6f375f1c67e00dc44a6dc3d1793a47bced/aio_pika-10.2.8-py3-none-any.whl", hash = "sha256:fb9faf4ca17323dd2e46cb695230d4b44fa978bb104fab24572049c5e17914bb", size = 62730, upload-time = "2026-12-26T14:25:05.59Z" },
+]
+
+[[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
 source = { registry = "https://pypi.org/simple" }
@@ -123,6 +136,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a4/78/49b0299da6d54de19fc6fdc6889d50233ac47d192a461624f4fc010fde83/aiohttp-3.14.5-cp315-cp315t-win_amd64.whl", hash = "sha256:0e6f16f5e49c4b8267988c05ab07760d7064cea57d077c3d068d04b0fbb992cb", size = 530957, upload-time = "2026-10-11T01:05:02.23Z" },
     { url = "https://files.pythonhosted.org/packages/21/d4/b0afc936aeb6d2f93157e3408b069ec5d7934429ae7d023de5e0953b1887/aiohttp-3.14.5-cp315-cp315t-win_arm64.whl", hash = "sha256:1aead151c3abbac6b32942e452020cb66d7efc099d253cc6c20f748e926c858b", size = 510408, upload-time = "2026-10-11T01:05:05.362Z" },
     { url = "https://files.pythonhosted.org/packages/68/30/173960c42b05a6c59f7558e4b12a4b0d9ba376cf6aa9bde7f9e08a30ca8d/aiohttp-3.14.5-py3-none-any.whl", hash = "sha256:efc21a454892828368b11c2c780de0ff8bc991f73f6b99c6b66e56205470929b", size = 279517, upload-time = "2026-10-11T01:05:08.523Z" },
+]
+
+[[package]]
+name = "aiormq"
+version = "7.2.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pamqp" },
+    { name = "yarl" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/96/f4/28151bc7f66264ebc4f57cc0eb44fc46480f0d341e5270d2199703c35863/aiormq-7.2.8.tar.gz", hash = "sha256:43335f33266ae235ba5c5abe2c8ff151bf52d260393710946b5c80ddb1b5d1e6", size = 85461, upload-time = "2026-12-26T14:24:38.93Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/f8/de2e184a89d8779f4c3741d71d8b91f9a5c27f2f655637711a420e599ba0/aiormq-7.2.8-py3-none-any.whl", hash = "sha256:a81816213f251dde752bb74e6afeeaf85c1f1afdf12a0d6ebbd363b031fb9a0d", size = 43084, upload-time = "2026-12-26T14:24:37.612Z" },
 ]
 
 [[package]]
@@ -522,6 +548,24 @@ wheels = [
 ]
 
 [[package]]
+name = "fast-depends"
+version = "3.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f9/b1/5418e295efc6293a27e59c912c1f31bc84cffa1f40f5ac1b9a8fd460506c/fast_depends-3.1.0.tar.gz", hash = "sha256:03475d5c485b1526b1d4384007b6729e2679256abb319365ef960ef17763c9af", size = 22290, upload-time = "2026-12-27T19:44:08.25Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b4/9d/9de25e9b7ee9989d10070095075600bec0bfc396107d461d2ce7f1ec901f/fast_depends-3.1.0-py3-none-any.whl", hash = "sha256:4d506d78838713354feab9d7e385c89b21056850bfa3472d8901a4552e359545", size = 28182, upload-time = "2026-12-27T19:44:06.954Z" },
+]
+
+[package.optional-dependencies]
+pydantic = [
+    { name = "pydantic" },
+]
+
+[[package]]
 name = "fastapi"
 version = "0.168.4"
 source = { registry = "https://pypi.org/simple" }
@@ -667,6 +711,28 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/51/45/72c2bf5ae3386407009fe51c40e548e41f70181bbe34a6477bb6078be047/fastar-0.12.0-cp315-cp315t-win32.whl", hash = "sha256:39dad3351f1399cd28e2e649b6651299ef857df6c745e598b00b4167dcf93dbc", size = 449932, upload-time = "2026-08-20T09:12:10.589Z" },
     { url = "https://files.pythonhosted.org/packages/7f/74/0adeb47b838c62ebd78bdf11ee2255e6e205ea176f9147978efa022ef855/fastar-0.12.0-cp315-cp315t-win_amd64.whl", hash = "sha256:00cda9a3f11871261a4e77a3b8f0eede85c9730fb7516811bcbcf96a2bb3b75b", size = 482858, upload-time = "2026-08-20T09:11:53.714Z" },
     { url = "https://files.pythonhosted.org/packages/bf/b9/b2ce5a79c57150d36aa8e0514dd65999ea76f091242aba93c403cd20e491/fastar-0.12.0-cp315-cp315t-win_arm64.whl", hash = "sha256:e8e0fb057b5c271f46f3300b539b0d3dab8c8cb2515205a37c818c2f68d16806", size = 458287, upload-time = "2026-08-20T09:11:36.952Z" },
+]
+
+[[package]]
+name = "faststream"
+version = "0.7.9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "fast-depends", extra = ["pydantic"] },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/30/8f/b371519905144ae5b92e43eec6aa7b023fc99e1f142779069d91fada4b46/faststream-0.7.9.tar.gz", hash = "sha256:f88a1e4b3aa2d205702e3445ed524ae9f89165f1020b0d27d22aefbaa8ee1e66", size = 395448, upload-time = "2026-11-21T11:37:53.908Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/62/d2b129f2f1822645c6e06e08a4b9c678a9ee5fdde07e377af253326a66dd/faststream-0.7.9-py3-none-any.whl", hash = "sha256:63f3375c7450f91fc97748996a49c966f7933c74f0814a4657ddf6dee5ec0401", size = 623363, upload-time = "2026-11-21T11:37:52.26Z" },
+]
+
+[package.optional-dependencies]
+rabbit = [
+    { name = "aio-pika" },
+]
+redis = [
+    { name = "redis" },
 ]
 
 [[package]]
@@ -1001,6 +1067,15 @@ wheels = [
 ]
 
 [[package]]
+name = "iniconfig"
+version = "2.3.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/e1/2069291243c926a2ff1cd706c7f3eeb9b62144bf60f77c9fb9ff2fb26bd3/iniconfig-2.3.1.tar.gz", hash = "sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960", size = 21209, upload-time = "2026-10-06T22:48:38.076Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl", hash = "sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7", size = 7552, upload-time = "2026-10-06T22:48:36.959Z" },
+]
+
+[[package]]
 name = "itsdangerous"
 version = "2.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1277,7 +1352,7 @@ dependencies = [
     { name = "alembic" },
     { name = "ijson" },
     { name = "openai" },
-    { name = "py-ddd-framework", extra = ["observability", "sqlalchemy"] },
+    { name = "py-ddd-framework", extra = ["observability", "rabbit", "redis", "sqlalchemy"] },
     { name = "python-dotenv" },
     { name = "temporalio" },
     { name = "werkzeug" },
@@ -1286,6 +1361,8 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
     { name = "ruff" },
 ]
 
@@ -1295,7 +1372,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
     { name = "ijson", specifier = ">=3.6.0" },
     { name = "openai", specifier = ">=3.65.0" },
-    { name = "py-ddd-framework", extras = ["observability", "sqlalchemy"], git = "https://github.com/Andr171p/py-ddd-framework.git?rev=869bf5ce86dd5a76cf833afe917140fa52ae9134" },
+    { name = "py-ddd-framework", extras = ["observability", "rabbit", "redis", "sqlalchemy"], git = "https://github.com/Andr171p/py-ddd-framework.git?rev=869bf5ce86dd5a76cf833afe917140fa52ae9134" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "temporalio", specifier = ">=1.38.0" },
     { name = "werkzeug", specifier = ">=3.1.9" },
@@ -1304,6 +1381,8 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "mypy", specifier = ">=1.20.2,<2" },
+    { name = "pytest", specifier = ">=8.3.0,<10" },
+    { name = "pytest-asyncio", specifier = ">=0.25.0,<2" },
     { name = "ruff", specifier = ">=0.17.6,<1" },
 ]
 
@@ -1761,12 +1840,30 @@ wheels = [
 ]
 
 [[package]]
+name = "pamqp"
+version = "6.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e9/ce/0bf7c22e0609798d79e7609842d93497002e563ad9d693d085687c758388/pamqp-6.0.0.tar.gz", hash = "sha256:3a6bde25adc93fc43755b16433f8f65aa761b43664d55f10c0e4cb1e4313eb94", size = 138642, upload-time = "2026-11-16T16:44:14.351Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/61/88/2f5e16eede479d4a20267f2715a80d89f12f6f20d4c436ed878f9a370f05/pamqp-6.0.0-py3-none-any.whl", hash = "sha256:28b6e4656b6a50463f3db9277d3410064fe8b0befa34a19ab71d83195215ec96", size = 33125, upload-time = "2026-11-16T16:44:13.066Z" },
+]
+
+[[package]]
 name = "pathspec"
 version = "1.1.1"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5a/82/42f767fc1c1143d6fd36efb827202a2d997a375e160a71eb2888a925aac1/pathspec-1.1.1.tar.gz", hash = "sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a", size = 135180, upload-time = "2026-04-27T01:46:08.907Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl", hash = "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189", size = 57328, upload-time = "2026-04-27T01:46:07.06Z" },
+]
+
+[[package]]
+name = "pluggy"
+version = "1.7.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/db/7fc19e6f2dc92a966727031389fc2e08b558f0f25eb7403c1119ad4713cd/pluggy-1.7.0.tar.gz", hash = "sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8", size = 123304, upload-time = "2026-10-15T09:50:58.343Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl", hash = "sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec", size = 27082, upload-time = "2026-10-15T09:50:56.808Z" },
 ]
 
 [[package]]
@@ -1880,6 +1977,12 @@ observability = [
     { name = "opentelemetry-exporter-otlp" },
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-sdk" },
+]
+rabbit = [
+    { name = "faststream", extra = ["rabbit"] },
+]
+redis = [
+    { name = "faststream", extra = ["redis"] },
 ]
 sqlalchemy = [
     { name = "asyncpg" },
@@ -2037,6 +2140,34 @@ wheels = [
 [package.optional-dependencies]
 crypto = [
     { name = "cryptography" },
+]
+
+[[package]]
+name = "pytest"
+version = "9.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "iniconfig" },
+    { name = "packaging" },
+    { name = "pluggy" },
+    { name = "pygments" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/79/42/bb4641652e58dedeac2ec51abc1f8cae4fee4ec63899a0999016229a0f2a/pytest-9.2.0.tar.gz", hash = "sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b", size = 1797555, upload-time = "2026-10-27T21:30:20.728Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl", hash = "sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588", size = 411776, upload-time = "2026-10-27T21:30:19.131Z" },
+]
+
+[[package]]
+name = "pytest-asyncio"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/de/80724f9b5b9eca1a654179cae6edc51aaa0a355a9834a736e2a188b91780/pytest_asyncio-1.5.0.tar.gz", hash = "sha256:92c8fa83ca419fd0d4bd6a34df6520dae435841d3733c319343249492adf37f7", size = 146227, upload-time = "2026-11-12T16:35:49.845Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/2d/e600d8f47597a803641704aba367c7266cd621f86561ec36da9888f160ec/pytest_asyncio-1.5.0-py3-none-any.whl", hash = "sha256:557f255ee03cc84f84a8d5f438bc9c6e0f714bf86970ae743c7ecb5a38d7e07d", size = 17215, upload-time = "2026-11-12T16:35:48.446Z" },
 ]
 
 [[package]]

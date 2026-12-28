@@ -1,7 +1,7 @@
 from typing import Protocol
 
-from contextvars import ContextVar
 from collections.abc import AsyncIterator, Mapping
+from contextvars import ContextVar, Token
 from uuid import UUID
 
 from werkzeug.local import LocalProxy
@@ -38,4 +38,9 @@ media_client: MediaClient = LocalProxy(
     unbound_message="MediaClient is not initialized. Check the FastAPI lifespan or test fixtures.",
 )
 
-__all__ = ["MediaClient", "media_client"]
+
+def bind_media_client(client: MediaClient) -> Token[MediaClient]:
+    return _media_client_var.set(client)
+
+
+__all__ = ["MediaClient", "bind_media_client", "media_client"]

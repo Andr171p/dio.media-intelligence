@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from ddf.infra.database.sqlalchemy import Base, PostgresConfig
 
+import src.infra.database.models  # noqa: F401
+
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 config = context.config

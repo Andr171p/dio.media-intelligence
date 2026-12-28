@@ -1,10 +1,41 @@
-from pydantic import BaseModel, ConfigDict, Field
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from src.domain import EffortTier
+from src.application.progress import ProgressSnapshot
+from src.domain.recordings import EffortTier, PreparationStage, PreparationStatus
 
 
 class RequestPreparationDTO(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    effort: EffortTier | None = Field(default=EffortTier.BALANCED, description="Режим анализа и качества подготовки")
+    effort: EffortTier | None = Field(
+        default=None,
+        description="Режим качества подготовки; если не задан, берётся текущий effort записи",
+    )
+    force: bool = Field(
+        default=False,
+        description="Принудительно пересобрать даже при наличии готовой ревизии того же уровня",
+    )
+
+
+class RecordingPreparationResponse(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True, frozen=True)
+
+    id: UUID
+    recording_id: UUID
+    organization_id: UUID
+    effort: EffortTier
+    status: PreparationStatus
+    stage: PreparationStage
+    timeline_revision_id: UUID | None
+    original_subtitle_track_id: UUID | None
+    speaker_revision_id: UUID | None
+    limitations: dict[str, object]
+    failure_code: str | None
+    started_at: AwareDatetime | None
+    finished_at: AwareDatetime | None
+    progress: ProgressSnapshot | None = None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime

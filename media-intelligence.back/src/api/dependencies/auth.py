@@ -4,7 +4,7 @@ import hashlib
 from collections.abc import Callable
 
 from ddf.infra.cache import InMemoryCache
-from fastapi import Depends, Request, Security
+from fastapi import Depends, HTTPException, Request, Security, WebSocket, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.application.auth import Auth, AuthType, AuthUser
@@ -77,12 +77,47 @@ def require_auth_type(*required_types: AuthType) -> Callable[[Auth], Auth]:
 
 require_auth_user = Security(require_auth_type(AuthType.USER))
 
+
+def _extract_ws_token(websocket: WebSocket) -> str | None:
+    auth_header = websocket.headers.get("authorization")
+    if auth_header:
+        scheme, _, value = auth_header.partition(" ")
+        if scheme.lower() == "bearer" and value.strip():
+            return value.strip()
+
+    query_token = websocket.query_params.get("token")
+    if query_token and query_token.strip():
+        return query_token.strip()
+
+    return None
+
+
+async def get_current_ws_user(websocket: WebSocket) -> AuthUser:
+    token = _extract_ws_token(websocket)
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing credentials.")
+
+    try:
+        auth = await authenticate(token, cache=websocket.app.state.auth_cache)
+    except UnauthorizedError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=exc.message) from exc
+
+    if auth.type is not AuthType.USER or auth.user is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User authentication required.")
+
+    return AuthUser.model_validate(auth, from_attributes=True)
+
+
+CurrentWsUser = Annotated[AuthUser, Depends(get_current_ws_user)]
+
 __all__ = [
     "CurrentAdmin",
     "CurrentAuth",
     "CurrentUser",
+    "CurrentWsUser",
     "authenticate",
     "get_current_user",
+    "get_current_ws_user",
     "iam_client",
     "require_auth_user",
 ]

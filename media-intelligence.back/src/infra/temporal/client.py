@@ -1,5 +1,3 @@
-"""Подключение клиента Temporal с pydantic-конвертером полезной нагрузки."""
-
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 

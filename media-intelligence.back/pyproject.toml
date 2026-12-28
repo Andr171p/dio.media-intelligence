@@ -8,7 +8,7 @@ dependencies = [
     "alembic>=1.20.1",
     "ijson>=3.6.0",
     "openai>=3.65.0",
-    "py-ddd-framework[observability,sqlalchemy]",
+    "py-ddd-framework[observability,rabbit,redis,sqlalchemy]",
     "python-dotenv>=1.2.4",
     "temporalio>=1.38.0",
     "werkzeug>=3.1.9",
@@ -214,7 +214,12 @@ ignore_names = [
 ]
 
 [dependency-groups]
-dev = ["mypy>=1.20.2,<2", "ruff>=0.17.6,<1"]
+dev = [
+    "mypy>=1.20.2,<2",
+    "pytest>=8.3.0,<10",
+    "pytest-asyncio>=0.25.0,<2",
+    "ruff>=0.17.6,<1",
+]
 
 [tool.uv.sources]
 py-ddd-framework = { git = "https://github.com/Andr171p/py-ddd-framework.git", rev = "869bf5ce86dd5a76cf833afe917140fa52ae9134" }

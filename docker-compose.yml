@@ -3,6 +3,10 @@ name: dio-media-intelligence
 include:
   - path: docker/postgres.docker-compose.yml
     env_file: .env
+  - path: docker/redis.docker-compose.yml
+    env_file: .env
+  - path: docker/rabbit.docker-compose.yml
+    env_file: .env
   - path: docker/temporal.docker-compose.yml
     env_file: .env
 

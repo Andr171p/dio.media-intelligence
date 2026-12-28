@@ -1,1 +1,3 @@
-"""Temporal workflows Media Intelligence."""
+from .preparation import RecordingPreparationWorkflow
+
+__all__ = ["RecordingPreparationWorkflow"]
