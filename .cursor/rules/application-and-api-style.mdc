@@ -1,0 +1,46 @@
+---
+description: Стиль проекта для слоёв application, api, consumers и infra: чистые DTO, builders, FastStream роутеры, DI и модульность
+globs: media-intelligence.back/src/**/*.py
+alwaysApply: true
+---
+
+# Стиль кода и организация слоёв (Application, API, Consumers, Infra)
+
+## 1. DTO и `builders.py` в `application`
+
+- Классы в `dtos.py` — только декларации схем Pydantic (`*InputDTO`, `Create*DTO`, `Update*DTO`, `*DTO`, `*Response`) без методов маппинга `@classmethod def from_domain(...)`.
+- Сборку и преобразование доменных моделей в выходные DTO выносить в чистые функции в `builders.py` (`build_recording_detail_dto`, `build_recording_source_response`, `build_recording_preparation_response`).
+- Повторяющиеся ограничения строк и query-параметров объявлять через `Annotated` и `StringConstraints` (например, `StrNonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]`), снабжая публичные поля русскими `description` в `Field(...)`.
+
+## 2. Синхронный/WS транспорт (`src/api`) и DI
+
+- Функции эндпоинтов называть по бизнес-действию без суффикса `_endpoint` (`create_recording`, `list_recordings`, `get_recording`).
+- Use cases импортировать модулями (`from src.application.recordings import commands, queries`) и вызывать явно (`await commands.create_recording(...)`, `await queries.get_recording(...)`).
+- Не плодить лишние прослойки зависимостей:
+  - `DBSession` передавать напрямую в `uow=db` (так как `AsyncSession` реализует `UnitOfWork`);
+  - зависимости репозиториев называть полностью: `RecordingRepositoryDep`, `PreparationRepositoryDep` (без сокращений `RepoDep`);
+  - синглтон-клиенты внешних сервисов инициализировать в `src/api/dependencies/<service>.py` (`auth.py`, `media.py`, `db.py`), а в `lifespan` регистрировать их закрытие через `AsyncExitStack` и биндить процессные порты (`bind_media_client(...)`, `bind_progress_tracker(...)`).
+- Вместо громоздких `match` / `if-elif` в инфраструктурной маршрутизации использовать небольшие декларативные реестры на декораторах в приватных модулях (по образцу `_ws_room_access_rules.py` с `@access_rule(...)`).
+
+## 3. Асинхронный событийный транспорт (`src/consumers` на FastStream)
+
+- Подписчики на внешние события брокера — это **входящий (driving) адаптер**, поэтому они живут в отдельном транспортном пакете `src/consumers/` на одном уровне с `src/api/`, а не в `src/infra/brokers/` (в `infra/brokers/` остаётся только исходящий publisher).
+- Не создавать классы-процессоры (`*EventsProcessor`), вручную открывающие `sessionmaker()` и валидирующие `dict[str, Any]`:
+  - оформлять подписчики плоскими функциями `@router.subscriber(...)` на модульном `RabbitRouter` в `src/consumers/routers/`;
+  - типизировать входящие сообщения через дженерик `IncomingEnvelope[PayloadDTO]`, делегируя валидацию самому FastStream;
+  - внутри подписчика вызывать только функции `commands.*` из `src/application/` (5–10 строк на хендлер);
+  - декларации `RabbitExchange`, `RabbitQueue` и `AckPolicy` держать отдельно в `src/consumers/topology.py` (для эфемерных событий прогресса — `AckPolicy.ACK_FIRST` и `durable=False, auto_delete=True`).
+- Фильтрацию чужого `namespace` и привязку `correlation_id` в `ddf.application.context.use_context` выполнять в `BaseMiddleware` (`src/consumers/middlewares.py`) **до** резолва DI, чтобы сообщения других сервисов не открывали `AsyncSession` в пуле БД.
+- DI в консьюмерах (`src/consumers/dependencies.py`) строить на нативном `faststream.Depends(..., cast=False)` поверх общей фабрики `src.infra.database.session.get_db` (не импортируя `src.api`, чтобы процесс консьюмера не поднимал `FastAPI`):
+  - `cast=False` обязателен для внутренних объектов (`AsyncSession`, `Protocol`-репозитории), чтобы `fast_depends` не пытался строить для них Pydantic `isinstance`-валидатор;
+  - все фабрики зависимостей, принимающие `DBSession`, объявлять как `async def` (требование `fast_depends` для асинхронного дерева зависимостей);
+  - процессные stateless-порты (`progress_tracker`, `preparation_signaler`, `media_client`) использовать через `ContextVar + LocalProxy`.
+
+## 4. Структура адаптеров в `src/infra`
+
+- Каждую конкретную реализацию порта оформлять отдельным подпакетом по технологии (`src/infra/progress/redis/redis_progress_tracker.py`, `src/infra/progress/in_memory/in_memory_progress_tracker.py`).
+- Разделять оркестрацию и вспомогательные идентификаторы/контракты по компактным одноцелевым модулям (`queues.py`, `contracts.py`, `workflow_ids.py`, `handlers.py`, `signaler.py`) без «божественных» сервисных классов с длинными конструкторами.
+
+## 5. Идиомы Python 3.14
+
+- Использовать моржовый оператор `:=` в guard-условиях (`if (entity := await repository.read(entity_id)) is None:`), `Self` для фабричных `@classmethod` и списковые включения вместо мутабельных флагов-аккумуляторов.
