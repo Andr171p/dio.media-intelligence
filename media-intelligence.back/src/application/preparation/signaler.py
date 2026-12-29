@@ -19,7 +19,7 @@ class PreparationSignaler(Protocol):
         status: MediaJobTerminalStatus,
         failure_code: str | None = None,
     ) -> None:
-        """Отправляет сигнал в оркестратор подготовки о завершении задачи в ``dio.media.srv``."""
+        """Отправляет сигнал оркестратору подготовки о завершении задачи в ``dio.media.srv``."""
 
 
 _preparation_signaler_var: ContextVar[PreparationSignaler] = ContextVar("preparation_signaler")

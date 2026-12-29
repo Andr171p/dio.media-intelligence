@@ -113,8 +113,49 @@ def build_media_progress_snapshot(
     )
 
 
+def stage_recording_progress(
+    recording_id: UUID,
+    *,
+    stage: PreparationStage,
+    percent: int,
+    message: str,
+    now: datetime,
+) -> ProgressSnapshot:
+    return ProgressSnapshot(
+        entity_type="recording",
+        entity_id=recording_id,
+        status=RecordingStatus.PROCESSING.value,
+        stage=stage.value,
+        percent=percent,
+        message=message,
+        updated_at=now,
+    )
+
+
+def terminal_recording_progress(
+    recording_id: UUID,
+    *,
+    status: RecordingStatus,
+    message: str,
+    now: datetime,
+) -> ProgressSnapshot:
+    stage = PreparationStage.FAILED if status is RecordingStatus.FAILED else PreparationStage.COMPLETED
+    percent = 0 if status is RecordingStatus.FAILED else 100
+    return ProgressSnapshot(
+        entity_type="recording",
+        entity_id=recording_id,
+        status=status.value,
+        stage=stage.value,
+        percent=percent,
+        message=message,
+        updated_at=now,
+    )
+
+
 __all__ = [
     "build_media_progress_snapshot",
     "initial_recording_progress",
     "progress_room",
+    "stage_recording_progress",
+    "terminal_recording_progress",
 ]

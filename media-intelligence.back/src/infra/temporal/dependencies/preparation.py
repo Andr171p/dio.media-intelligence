@@ -12,6 +12,8 @@ from faststream.redis import RedisBroker
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.application.evidence import EvidenceRepository
+from src.application.llm import bind_llm_client
+from src.application.llm.client import _llm_client_var
 from src.application.media import bind_media_client
 from src.application.media.client import _media_client_var
 from src.application.participants import SpeakerRevisionRepository
@@ -29,6 +31,7 @@ from src.infra.database.repositories import (
     SqlAlchemySubtitleTrackRepository,
     SqlAlchemyTimelineRevisionRepository,
 )
+from src.infra.llm import OpenAiLlmClient, OpenAiLlmConfig
 from src.infra.outbox import OUTBOX_CHANNEL
 from src.infra.progress.redis import RedisProgressTracker
 from src.infra.redis import RedisConfig, create_redis
@@ -42,6 +45,7 @@ from .session import make_session_factory
 class PreparationDeps:
     sessionmaker: async_sessionmaker[AsyncSession]
     media_client: SrvMediaClient
+    llm_client: OpenAiLlmClient
     progress_tracker: RedisProgressTracker
     _exit_stack: AsyncExitStack
 
@@ -90,6 +94,9 @@ async def build_preparation_deps() -> PreparationDeps:
         media_srv_client = SrvMediaClient(SrvMediaConfig())
         exit_stack.push_async_callback(media_srv_client.close)
 
+        openai_llm_client = OpenAiLlmClient(OpenAiLlmConfig())
+        exit_stack.push_async_callback(openai_llm_client.close)
+
         redis_config = RedisConfig()
         redis = create_redis(redis_config)
         exit_stack.push_async_callback(redis.aclose)
@@ -106,12 +113,16 @@ async def build_preparation_deps() -> PreparationDeps:
         media_token = bind_media_client(media_srv_client)
         exit_stack.callback(_media_client_var.reset, media_token)
 
+        llm_token = bind_llm_client(openai_llm_client)
+        exit_stack.callback(_llm_client_var.reset, llm_token)
+
         progress_token = bind_progress_tracker(tracker)
         exit_stack.callback(_progress_tracker_var.reset, progress_token)
 
         return PreparationDeps(
             sessionmaker=sessionmaker,
             media_client=media_srv_client,
+            llm_client=openai_llm_client,
             progress_tracker=tracker,
             _exit_stack=exit_stack,
         )

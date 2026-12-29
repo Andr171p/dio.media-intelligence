@@ -1,1 +1,3 @@
-"""Activities подготовки записи. Каждая открывает свою сессию БД."""
+from .preparation import PREPARATION_ACTIVITIES
+
+__all__ = ["PREPARATION_ACTIVITIES"]

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt
 from pydantic.alias_generators import to_camel
 
 from src.application.progress import ProgressSnapshot
@@ -63,7 +63,33 @@ class MediaJobLifecycleDTO(BaseModel):
     failure_code: str | None = None
 
 
+class DispatchedMediaJobDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    job_id: UUID
+    asset_id: UUID
+    source_id: UUID
+    operation: str
+    status: str
+    failure_code: str | None = None
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in {"succeeded", "failed", "cancelled"}
+
+
+class ImportTimelineResultDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    timeline_revision_id: UUID | None = None
+    duration_ms: NonNegativeInt = 0
+    language: str | None = None
+    failure_code: str | None = None
+
+
 __all__ = [
+    "DispatchedMediaJobDTO",
+    "ImportTimelineResultDTO",
     "MediaJobLifecycleDTO",
     "MediaJobProgressedDTO",
     "RecordingPreparationResponse",

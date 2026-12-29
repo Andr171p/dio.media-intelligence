@@ -2,7 +2,7 @@ from typing import Literal
 
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, NonNegativeInt
 
 
 class PreparationWorkflowInput(BaseModel):
@@ -10,6 +10,31 @@ class PreparationWorkflowInput(BaseModel):
 
     recording_id: UUID
     preparation_id: UUID
+
+
+class BuildSubtitlesActivityInput(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recording_id: UUID
+    preparation_id: UUID
+    timeline_revision_id: UUID
+
+
+class BuildChaptersActivityInput(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recording_id: UUID
+    preparation_id: UUID
+    timeline_revision_id: UUID
+    duration_ms: NonNegativeInt = 0
+
+
+class FailPreparationActivityInput(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recording_id: UUID
+    preparation_id: UUID
+    failure_code: str
 
 
 class SubtitleTranslationWorkflowInput(BaseModel):
@@ -35,3 +60,14 @@ class MediaJobSignal(BaseModel):
     operation: str
     status: Literal["succeeded", "failed", "cancelled"]
     failure_code: str | None = None
+
+
+__all__ = [
+    "AnalysisWorkflowInput",
+    "BuildChaptersActivityInput",
+    "BuildSubtitlesActivityInput",
+    "FailPreparationActivityInput",
+    "MediaJobSignal",
+    "PreparationWorkflowInput",
+    "SubtitleTranslationWorkflowInput",
+]
