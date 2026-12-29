@@ -1,90 +1,71 @@
 # Интеграция с Media Service
 
-Media Service хранит файлы и выполняет техническую обработку. MI управляет записями, Timeline и анализом.
+`dio.media.srv` отвечает за физическое хранение объектов в S3, антивирусный контроль и вычислительно тяжёлую обработку медиа. MI работает поверх его сервисного API (`/api/service/v1` с заголовком `X-Media-Namespace`) и событийной шины RabbitMQ (`dios.events`).
 
-## Загрузка
+## Прямая загрузка без проксирования байтов
 
 ```mermaid
 sequenceDiagram
-    participant UI as Frontend
+    participant UI as MI Frontend
     participant MI as Media Intelligence
-    participant Media as Media Service
-    participant S3 as S3
+    participant Media as dio.media.srv
+    participant S3 as Object Storage (S3)
+    participant Rabbit as RabbitMQ (dios.events)
 
-    UI->>MI: Создать запись
     UI->>Media: Создать upload session
-    UI->>S3: Загрузить файл
+    UI->>S3: Multipart upload файла напрямую
     UI->>Media: Завершить загрузку
-    UI->>MI: Прикрепить Asset
-    MI->>Media: Проверить Asset и права
-    UI->>MI: Запустить подготовку
+    Media->>Media: Проверка MIME и антивирусное сканирование
+    Media->>Rabbit: media.asset.ready
+    UI->>MI: Создать запись / Submission с asset_id
+    MI->>Media: Проверить Asset и метаданные (/api/service/v1/assets/{id})
+    MI->>Media: Создать processing job
 ```
 
-Большие файлы идут прямой загрузкой. MI не проксирует байты.
+MI никогда не пропускает видео- и аудиопотоки через свой HTTP-контур. Для воспроизведения в плеере или скачивания кадра MI запрашивает у Media короткоживущий `download grant`.
 
-При прикреплении источника MI проверяет готовность Asset, организацию и право пользователя использовать этот объект.
+## Используемые операции `dio.media.srv`
 
-Для service-to-service вызовов используется Media API `/api/service/v1`. Пользовательский контур остаётся на `/api/user/v1`.
+| Операция | Когда вызывается MI | Ключевые особенности контракта |
+|---|---|---|
+| `transcribe` | Аудиозаписи (`audio/*`) | Поддерживает профили `fast` и `accurate`, `word_timestamps`, `diarization`. При чанковой диаризации возвращает `speaker_scope="chunk"` и матрицу пересечений `speaker_overlaps` |
+| `video_analysis` | Видеозаписи (`video/*`) | Параллельно выполняет отбор ключевых кадров (`general` / `screen_share`), транскрибацию аудиодорожки, OCR и Vision, публикуя `transcript.json` и `timeline.jsonl` |
+| `frame_extraction` | Агент разрешения спикеров, агент исследования анализа, превью `Evidence` и deep links | Принимает `1..32` меток `timestamps_ms` (канонизируются для переиспользования `fingerprint`), `max_side` и `format` (`jpeg` / `png`). Использует стратегию **`hold_last`** (важно для редких ключевых кадров экранных записей), возвращает `requested_ms`, `actual_ms` и `generated_asset_id` каждого кадра |
+| `ocr` / `vision` | Точечный доанализ извлечённого кадра в `AgentRuntime` | Вызываются поверх `asset_id` кадра, полученного из `frame_extraction`, когда базового сэмплинга `video_analysis` не хватило |
 
-## Операции обработки
+Идемпотентность на стороне Media обеспечивается `fingerprint` спецификации: повторный запрос с тем же исходным `Asset` и теми же параметрами возвращает уже готовый результат без повторного платного инференса.
 
-Сейчас в Media доступны:
+## Чтение артефактов обработки
 
-- `transcribe`
-- `ocr`
-- `vision`
-- `video_analysis`
+После завершения `transcribe` или `video_analysis` MI потоково импортирует артефакты (через `iter_download` и инкрементальный парсинг `ijson` / JSONL без загрузки больших файлов целиком в RAM):
 
-`video_analysis` собирает транскрипт и `timeline.jsonl`: выбранные кадры, OCR, Vision и пропуски.
+1. **`transcript.json`:**
+   - `segments` — реплики с глобальными `started_ms`, `ended_ms`, `speaker` (включая чанковый неймспейс `0:speaker_0`) и массивом `words` (нужен для нарезки субтитров `SubtitleCue`);
+   - `speaker_overlaps` (`ChunkSpeakerOverlap[]`) — вычисленная в Media до обрезки overlap-зоны статистика пересечения локальных спикеров соседних чанков (`left_speaker`, `right_speaker`, `overlap_ms`, `matched_words`), служащая главным детерминированным сигналом склейки голосов в MI.
+2. **`timeline.jsonl`:**
+   - поток `VisualObservation` по отобранным кадрам: `frame_index`, `timestamp_ms`, `reason`, `ocr` (`text`, `width`, `height`, `lines` с нормализованными полигонами) и `vision` (`kind`, `description`, массив фактов `observations` и `limitations`).
+3. **`result` самой `ProcessingJob`:**
+   - точная `duration_ms`, флаги `partial`, `selection_budget_exhausted` и счётчики успешных/упавших вызовов для формирования честных `limitations` записи.
 
-Для MI дополнительно нужна операция `extract_frames`:
+## Событийная интеграция через RabbitMQ (`dios.events`)
 
-- вход: исходный Asset и список `timestamps_ms`;
-- выход: кадры как generated Asset;
-- повторный запрос с тем же fingerprint переиспользует результат.
+Вместо постоянного HTTP-опроса статусов MI подписывается на topic exchange `dios.events` (routing keys `{event_type}.v{version}`), где все сообщения упакованы в стандартный `EventEnvelope` из DDF.
 
-Эту операцию используют UI, deep link и инструменты агента.
+События Media делятся на два контура с разной гарантией доставки:
 
-В текущем `video_analysis` поле `frame_asset_id` предусмотрено, но публикация кадров как отдельных Asset пока не является опорой для MI. Рабочий путь для точного кадра — `extract_frames`.
+### 1. Надёжные lifecycle-события (через Outbox Media, `persist=True`)
 
-## Артефакты
+- `media.asset.ready`, `media.asset.rejected`, `media.asset.deleted`;
+- `media.processing.job.started`, `media.processing.job.succeeded`, `media.processing.job.failed`, `media.processing.job.cancelled` (несут `job_id`, `asset_id`, `namespace`, `operation`, а при сбое — `failure_code`).
 
-MI читает:
+**Реакция MI:** консьюмер находит связанную `RecordingPreparation` (или ожидающий вызов `frame_extraction`) и отправляет **Temporal Signal** в соответствующий workflow, пробуждая его за миллисекунды. Редкий страховочный HTTP `GET` статуса job (раз в 45–60 секунд) остаётся только как защита на случай длительной недоступности брокера.
 
-- `transcript.json` — сегменты, таймкоды, слова, спикеры;
-- `timeline.jsonl` — визуальные наблюдения;
-- summary job — длительность, partial, coverage, исчерпание бюджета кадров.
+### 2. События живого прогресса (best-effort, `persist=False`, троттлинг ~1.5 сек)
 
-Подробные OCR-полигоны можно оставлять в артефакте Media и подтягивать при открытии кадра. В Timeline достаточно текста и ссылки.
+- `media.processing.job.progressed` (`job_id`, `asset_id`, `operation`, `phase`, `completed`, `total`).
 
-## События вместо polling
+**Реакция MI:** эти сообщения **не пишутся** в `EventStore` или `Outbox` MI и не дёргают Temporal. Консьюмер агрегирует прогресс по источникам записи, обновляет `ProgressSnapshot` в `RedisCache` и транслирует обновление в комнаты `ddf.realtime` для мгновенной отрисовки прогресс-бара в браузере.
 
-В Media уже есть доменные события DDF и outbox. Сейчас relay в основном поднимает Temporal workflow. Для MI события завершения нужно публиковать во внешний брокер.
+## Межсервисная аутентификация
 
-Минимальный набор:
-
-- `media.asset.ready`
-- `media.asset.rejected`
-- `media.processing.job.succeeded`
-- `media.processing.job.failed`
-- `media.processing.job.cancelled`
-
-В событии достаточно идентификаторов. Детали MI дочитывает по service API.
-
-Workflow подготовки ждёт сигнал. Короткий страховочный GET остаётся на случай потери события.
-
-Текущее событие `ProcessingJobSucceeded` содержит `job_id`. Для удобства потребителей полезно расширить payload: `asset_id`, `operation`, статус. Это можно сделать совместимо, через версию события.
-
-## Ожидания к качеству артефактов
-
-MI считает расшифровку пригодной для доказательного анализа, если у речевых сегментов есть таймкоды.
-
-Для длинных встреч полезны метки диаризации. Если Media вернула `speaker_scope = chunk`, MI запускает склейку спикеров. Даже без диаризации MI собирает участников по расшифровке и кадрам, см. [Разрешение спикеров](speakers.md).
-
-Если визуальный бюджет кадров исчерпан, Timeline сохраняет этот факт. Профиль разбора экрана может потребовать дозапрос кадров уже на этапе анализа.
-
-## Аутентификация между сервисами
-
-Пользовательский вход в первой версии переносится из Media: DIOS access token и IAM-клиент DIO Desk.
-
-Пока нет отдельных service accounts, Media допускает service-вызовы под административным контуром. Для целевой схемы MI лучше получить собственную сервисную идентичность. Это отдельное инфраструктурное решение на стороне платформы.
+Пользовательский контур аутентифицирует DIOS access token через IAM-клиент (`SrvIamClient`). Сервисные вызовы MI -> Media выполняются по `/api/service/v1` с изоляцией данных по `X-Media-Namespace`. При переходе платформы на выделенные service accounts адаптер `SrvBaseClient` переключается на сервисный токен на уровне конфигурации `infra`.

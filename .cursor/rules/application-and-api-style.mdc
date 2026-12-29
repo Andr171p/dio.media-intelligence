@@ -1,0 +1,54 @@
+---
+description: Стиль проекта для слоёв application, api, consumers, temporal и infra: чистые DTO, builders, FastStream роутеры, WorkerRuntime и модульность
+globs: media-intelligence.back/src/**/*.py
+alwaysApply: true
+---
+
+# Стиль кода и организация слоёв (Application, API, Consumers, Temporal, Infra)
+
+## 1. Инициализация окружения и владение состоянием пулов
+
+- Загрузка `.env` живёт в единственном месте — на уровне пакета `src/__init__.py`. Не размазывать вызовы `load_dotenv` / `load_backend_env` и `# noqa: E402` по точкам входа и модулям.
+- `src/infra/database/` предоставляет только чистую фабрику `create_database(config)` без глобальных синглтонов пула: каждый процесс/транспорт сам владеет своим `engine`, `sessionmaker` и `get_db` (`src/api/dependencies/db.py`, `src/consumers/dependencies/db.py`, `*Deps` в `src/infra/temporal/dependencies/`).
+
+## 2. DTO и `builders.py` в `application`
+
+- Классы в `dtos.py` — только декларации схем Pydantic (`*InputDTO`, `Create*DTO`, `Update*DTO`, `*DTO`, `*Response`) без методов маппинга `@classmethod def from_domain(...)`.
+- Сборку и преобразование доменных моделей в выходные DTO выносить в чистые функции в `builders.py` (`build_recording_detail_dto`, `build_recording_source_response`, `build_recording_preparation_response`).
+- Повторяющиеся ограничения строк и query-параметров объявлять через `Annotated` и `StringConstraints` (например, `StrNonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]`), снабжая публичные поля русскими `description` в `Field(...)`.
+
+## 3. Синхронный/WS транспорт (`src/api`) и DI
+
+- Функции эндпоинтов называть по бизнес-действию без суффикса `_endpoint` (`create_recording`, `list_recordings`, `get_recording`).
+- Use cases импортировать модулями (`from src.application.recordings import commands, queries`) и вызывать явно (`await commands.create_recording(...)`, `await queries.get_recording(...)`).
+- Не плодить лишние прослойки зависимостей:
+  - `DBSession` передавать напрямую в `uow=db` (так как `AsyncSession` реализует `UnitOfWork`);
+  - зависимости репозиториев называть полностью: `RecordingRepositoryDep`, `PreparationRepositoryDep` (без сокращений `RepoDep`);
+  - синглтон-клиенты внешних сервисов инициализировать в `src/api/dependencies/<service>.py` (`auth.py`, `media.py`, `db.py`), а в `lifespan` регистрировать их закрытие через `AsyncExitStack` и биндить процессные порты (`bind_media_client(...)`, `bind_progress_tracker(...)`).
+- Вместо громоздких `match` / `if-elif` в инфраструктурной маршрутизации использовать небольшие декларативные реестры на декораторах в приватных модулях (по образцу `_ws_room_access_rules.py` с `@access_rule(...)`).
+
+## 4. Асинхронный событийный транспорт (`src/consumers` на FastStream)
+
+- Подписчики на внешние события брокера — **входящий (driving) адаптер** в пакете `src/consumers/` симметрично `src/api/` (`app.py`, `lifespan.py`, `middlewares.py`, `topology.py`, `dependencies/`, `routers/`), а в `src/infra/brokers/` живёт только исходящий publisher.
+- В `app.py` экспортировать модульные `broker = create_rabbit_broker()` и `app = create_faststream_app(broker)` с управлением ресурсами через FastStream `lifespan`; точка входа процесса — минимальный `src/bootstrap/broker.py`.
+- Не создавать классы-процессоры (`*EventsProcessor`) и фабрики middleware без необходимости:
+  - оформлять подписчики плоскими функциями `@router.subscriber(...)` на `RabbitRouter` в `src/consumers/routers/`;
+  - типизировать входящие сообщения стандартным `EventEnvelope[PayloadDTO]` из `ddf.application.events` (не дублировать свой класс конверта);
+  - внутри подписчика вызывать только функции `commands.*` из `src/application/`;
+  - в `BaseMiddleware` использовать модульный инстанс конфига (`media_config = SrvMediaConfig()`) и отсекать чужие `namespace` + пробрасывать `correlation_id` в `use_context` **до** резолва DI и открытия `AsyncSession`.
+- DI в `src/consumers/dependencies/` строить на `faststream.Depends(..., cast=False)`:
+  - `cast=False` обязателен для внутренних объектов (`AsyncSession`, `Protocol`-репозитории);
+  - фабрики зависимостей, принимающие `DBSession`, объявлять как `async def` (требование `fast_depends`);
+  - процессные stateless-порты (`progress_tracker`, `preparation_signaler`, `media_client`) использовать через `ContextVar + LocalProxy`.
+
+## 5. Temporal-воркеры и структура адаптеров в `src/infra`
+
+- Зависимости воркеров Temporal оформлять в стиле `dio.media.srv` (`src/infra/temporal/dependencies/`):
+  - `WorkerRuntime[TDeps]` (`runtime.py`) и `make_session_factory` (`session.py`);
+  - на каждый профиль воркера — `@dataclass(frozen=True, slots=True) class <Name>Deps` с методами-фабриками репозиториев/outbox/event_store от `AsyncSession`, `_exit_stack: AsyncExitStack`, `build_<name>_deps()` и `<name>_deps_scope()`;
+  - запуск воркеров — через пакет `src/bootstrap/workers/` (`python -m src.bootstrap.workers <name>`, `serve_workers(*workers)`).
+- Каждую реализацию порта в `src/infra/` выделять отдельным подпакетом по технологии (`src/infra/progress/redis/redis_progress_tracker.py`, `src/infra/progress/in_memory/in_memory_progress_tracker.py`), а идентификаторы и контракты разделять по компактным модулям (`queues.py`, `contracts.py`, `workflow_ids.py`, `handlers.py`, `signaler.py`).
+
+## 6. Идиомы Python 3.14
+
+- Использовать моржовый оператор `:=` в guard-условиях (`if (entity := await repository.read(entity_id)) is None:`), `Self` для фабричных `@classmethod` и списковые включения вместо мутабельных флагов-аккумуляторов.

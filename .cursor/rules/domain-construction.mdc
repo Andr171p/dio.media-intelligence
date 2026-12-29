@@ -1,0 +1,35 @@
+---
+description: Создание и обновление доменных объектов: logic.py, apply_changes и управление version в DDF
+globs: media-intelligence.back/src/domain/**/*.py,media-intelligence.back/src/application/**/*.py
+alwaysApply: false
+---
+
+# Создание и изменение доменных объектов
+
+Класс агрегата или сущности содержит только реальное доменное поведение: переходы конечного автомата, бизнес-инварианты и регистрацию событий.
+
+## 1. Создание
+
+Не делать `@classmethod create` на модели.
+
+Если при создании есть логика — проверка межагрегатных правил или регистрация события — вынести функцию в `logic.py`:
+
+```python
+def create_recording(...) -> Recording:
+    recording = Recording(...)
+    recording.register_event(RecordingCreated(...))
+    return recording
+```
+
+Если создание — сборка полей без отдельной логики, конструировать объект напрямую на месте вызова в `application`.
+
+## 2. Изменение без Java-style сеттеров
+
+Не плодить в домене методы-сеттеры без инвариантов и событий (`update_metadata`, `advance_stage`, `save_checkpoint` и т.п.):
+
+- для частичного обновления полей использовать `apply_changes(entity, ...)` из `ddf.domain.utils` (помня, что `None`-значения он пропускает);
+- для явного очищения опционального поля в `None` менять атрибут напрямую в use case и обновлять `entity.updated_at = now`.
+
+## 3. Оптимистичная блокировка (`version`)
+
+Не инкрементировать `self.version += 1` внутри методов домена. Поле `version` отражает ожидаемую версию строки из БД и атомарно увеличивается на `+1` при сохранении через `ddf.infra.database.sqlalchemy.update_versioned`.
