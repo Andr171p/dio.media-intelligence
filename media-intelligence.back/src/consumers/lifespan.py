@@ -5,13 +5,13 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from ddf.infra.realtime.redis import create_redis_realtime_publisher
 from faststream.redis import RedisBroker
 
-from src.application.preparation import bind_preparation_signaler
+from src.application.preparation import bind_preparation_coordinator
 from src.application.progress import bind_progress_tracker
 from src.consumers.dependencies import db
 from src.consumers.middlewares import media_config
 from src.infra.progress.redis import RedisProgressTracker
 from src.infra.redis import RedisConfig, create_redis
-from src.infra.temporal import TemporalConfig, TemporalPreparationSignaler, connect
+from src.infra.temporal import TemporalConfig, TemporalPreparationCoordinator, connect
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ async def lifespan() -> AsyncIterator[None]:
         bind_progress_tracker(RedisProgressTracker.from_redis(redis, realtime_publisher))
 
         temporal_client = await connect(temporal_config)
-        bind_preparation_signaler(TemporalPreparationSignaler(temporal_client))
+        bind_preparation_coordinator(TemporalPreparationCoordinator(temporal_client))
 
         logger.info("FastStream broker consumer started (namespace=%s)", media_config.namespace)
         yield

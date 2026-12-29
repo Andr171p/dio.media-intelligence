@@ -6,16 +6,12 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
+from src.application.preparation import MediaJobSettledDTO, PreparationTargetDTO
 from src.domain.analysis import AnalysisCancellationRequested, AnalysisCreated
 from src.domain.recordings import RecordingPreparationStarted
 from src.domain.subtitles import SubtitleTranslationRequested
 
-from .contracts import (
-    AnalysisWorkflowInput,
-    MediaJobSignal,
-    PreparationWorkflowInput,
-    SubtitleTranslationWorkflowInput,
-)
+from .contracts import AnalysisWorkflowInput, SubtitleTranslationWorkflowInput
 from .queues import ANALYSIS_TASK_QUEUE, PREPARATION_TASK_QUEUE, SUBTITLES_TASK_QUEUE
 from .workflow_ids import analysis_workflow_id, preparation_workflow_id, subtitle_translation_workflow_id
 from .workflows import RecordingPreparationWorkflow
@@ -29,7 +25,7 @@ async def handle_recording_preparation_started(
     try:
         await client.start_workflow(
             RecordingPreparationWorkflow.run,
-            PreparationWorkflowInput(
+            PreparationTargetDTO(
                 recording_id=event.recording_id,
                 preparation_id=event.preparation_id,
             ),
@@ -100,15 +96,15 @@ async def handle_analysis_cancellation_requested(
         raise
 
 
-async def signal_media_job_finished(
+async def signal_media_job_settled(
     preparation_id: UUID,
-    signal: MediaJobSignal,
+    event: MediaJobSettledDTO,
     *,
     client: Client,
 ) -> None:
     handle = client.get_workflow_handle(preparation_workflow_id(preparation_id))
     try:
-        await handle.signal(RecordingPreparationWorkflow.media_job_finished, signal)
+        await handle.signal(RecordingPreparationWorkflow.media_job_settled, event)
     except RPCError as exc:
         if exc.status in {RPCStatusCode.NOT_FOUND, RPCStatusCode.FAILED_PRECONDITION}:
             return

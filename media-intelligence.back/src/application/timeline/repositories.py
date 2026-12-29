@@ -14,6 +14,8 @@ from src.domain.timeline import (
     TimelineRevisionSource,
 )
 
+from .dtos import TimelineFilterDTO
+
 
 class TimelineRevisionRepository(Repository[TimelineRevision], LockableRepository[TimelineRevision], Protocol):
     async def clear_revision_contents(self, timeline_revision_id: UUID) -> None: ...
@@ -31,6 +33,7 @@ class TimelineRevisionRepository(Repository[TimelineRevision], LockableRepositor
         kind: TimelineItemKind | None = None,
         from_ms: int | None = None,
         to_ms: int | None = None,
+        include_payload: bool = True,
     ) -> tuple[TimelineItem, ...]: ...
 
     async def find_items(
@@ -38,9 +41,7 @@ class TimelineRevisionRepository(Repository[TimelineRevision], LockableRepositor
         timeline_revision_id: UUID,
         pagination: Pagination,
         *,
-        kind: TimelineItemKind | None = None,
-        from_ms: int | None = None,
-        to_ms: int | None = None,
+        filters: TimelineFilterDTO | None = None,
     ) -> Page[TimelineItem]: ...
 
     async def replace_chapters(

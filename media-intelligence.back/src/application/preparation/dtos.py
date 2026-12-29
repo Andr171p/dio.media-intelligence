@@ -6,6 +6,8 @@ from pydantic.alias_generators import to_camel
 from src.application.progress import ProgressSnapshot
 from src.domain.recordings import EffortTier, PreparationStage, PreparationStatus
 
+_TERMINAL_MEDIA_JOB_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+
 
 class RequestPreparationDTO(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -63,19 +65,56 @@ class MediaJobLifecycleDTO(BaseModel):
     failure_code: str | None = None
 
 
-class DispatchedMediaJobDTO(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+class MediaJobStateDTO(BaseModel):
+    """Типизированная запись элемента ``RecordingPreparation.media_jobs``."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
     job_id: UUID
     asset_id: UUID
     source_id: UUID
     operation: str
-    status: str
+    status: str = "pending"
+    phase: str | None = None
+    completed: int | None = None
+    total: int | None = None
     failure_code: str | None = None
 
     @property
     def is_terminal(self) -> bool:
-        return self.status in {"succeeded", "failed", "cancelled"}
+        return self.status in _TERMINAL_MEDIA_JOB_STATUSES
+
+
+class PreparationTargetDTO(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recording_id: UUID
+    preparation_id: UUID
+
+
+class BuildSubtitlesCommand(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recording_id: UUID
+    preparation_id: UUID
+    timeline_revision_id: UUID
+
+
+class BuildChaptersCommand(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recording_id: UUID
+    preparation_id: UUID
+    timeline_revision_id: UUID
+    duration_ms: NonNegativeInt = 0
+
+
+class FailPreparationCommand(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recording_id: UUID
+    preparation_id: UUID
+    failure_code: str
 
 
 class ImportTimelineResultDTO(BaseModel):
@@ -88,10 +127,14 @@ class ImportTimelineResultDTO(BaseModel):
 
 
 __all__ = [
-    "DispatchedMediaJobDTO",
+    "BuildChaptersCommand",
+    "BuildSubtitlesCommand",
+    "FailPreparationCommand",
     "ImportTimelineResultDTO",
     "MediaJobLifecycleDTO",
     "MediaJobProgressedDTO",
+    "MediaJobStateDTO",
+    "PreparationTargetDTO",
     "RecordingPreparationResponse",
     "RequestPreparationDTO",
 ]

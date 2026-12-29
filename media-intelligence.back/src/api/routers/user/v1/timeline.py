@@ -5,17 +5,22 @@ from uuid import UUID
 from ddf.application.dtos import Page, PaginationQuery
 from fastapi import APIRouter, Query, status
 from fastapi.responses import PlainTextResponse
-from pydantic import NonNegativeInt
 
 from src.api.dependencies.auth import CurrentUser, require_auth_user
 from src.api.dependencies.recordings import RecordingRepositoryDep
 from src.api.dependencies.timeline import SpeakerRevisionRepositoryDep, TimelineRevisionRepositoryDep
-from src.application.timeline import TimelineChapterResponse, TimelineItemResponse, queries
-from src.domain.timeline import TimelineItemKind
+from src.application.timeline import (
+    TimelineChapterResponse,
+    TimelineFilterDTO,
+    TimelineItemResponse,
+    queries,
+)
 
 router = APIRouter(prefix="/recordings", tags=["Timeline"], dependencies=[require_auth_user])
 
 __all__ = ["router"]
+
+TimelineFilterDep = Annotated[TimelineFilterDTO, Query()]
 
 
 @router.get(
@@ -27,20 +32,16 @@ async def list_recording_timeline(
     user: CurrentUser,
     recording_id: UUID,
     pagination: PaginationQuery,
+    filters: TimelineFilterDep,
     recording_repository: RecordingRepositoryDep,
     timeline_repository: TimelineRevisionRepositoryDep,
     speaker_repository: SpeakerRevisionRepositoryDep,
-    kind: Annotated[TimelineItemKind | None, Query(description="Фильтр по виду события шкалы")] = None,
-    from_ms: Annotated[NonNegativeInt | None, Query(alias="fromMs", description="Начало интервала (мс)")] = None,
-    to_ms: Annotated[NonNegativeInt | None, Query(alias="toMs", description="Конец интервала (мс)")] = None,
 ) -> Page[TimelineItemResponse]:
     return await queries.list_recording_timeline(
         user,
         recording_id,
         pagination,
-        kind=kind,
-        from_ms=from_ms,
-        to_ms=to_ms,
+        filters=filters,
         recording_repository=recording_repository,
         timeline_repository=timeline_repository,
         speaker_repository=speaker_repository,

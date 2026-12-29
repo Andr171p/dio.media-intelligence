@@ -1,37 +1,40 @@
-from pydantic import AnyHttpUrl, Field, PositiveFloat, PositiveInt, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Self
 
-from src.application.llm import LlmTask
+from pydantic import AnyHttpUrl, Field, PositiveFloat, PositiveInt, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class OpenAiLlmConfig(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="LLM_")
+    model_config = SettingsConfigDict(env_prefix="OPENAI_")
 
     base_url: AnyHttpUrl | None = Field(
         default=None,
-        description="Базовый URL OpenAI-совместимого шлюза (AiTunnel / OpenRouter / vLLM)",
+        description="Базовый URL OpenAI-совместимого шлюза (AiTunnel / OpenRouter / локальный vLLM)",
     )
-    api_key: SecretStr | None = Field(default=None, description="API-ключ LLM провайдера")
+    api_key: SecretStr | None = Field(
+        default=None,
+        min_length=1,
+        description="API-ключ провайдера; может быть None только для локального шлюза с явно заданным LLM_BASE_URL",
+    )
     timeout: PositiveFloat = Field(default=90.0, description="Таймаут одного LLM-запроса в секундах")
     max_retries: PositiveInt = Field(default=2, description="Число встроенных retries SDK на сетевых сбоях")
 
-    default_model: str = Field(default="gpt-5.4-mini", description="Модель по умолчанию")
-    chapters_model: str | None = Field(default=None, description="Модель генерации тематических глав")
-    resolution_model: str | None = Field(default=None, description="Модель разрешения спикеров")
-    translation_model: str | None = Field(default=None, description="Модель перевода субтитров")
-    investigation_model: str | None = Field(default=None, description="Модель агентского исследования")
-    synthesis_model: str | None = Field(default=None, description="Модель финального синтеза анализа")
+    @model_validator(mode="after")
+    def validate_credentials(self) -> Self:
+        has_key = self.api_key is not None and bool(self.api_key.get_secret_value().strip())
 
-    def model_for_task(self, task: LlmTask) -> str:
-        task_models: dict[LlmTask, str | None] = {
-            "chapters": self.chapters_model,
-            "resolution": self.resolution_model,
-            "translation": self.translation_model,
-            "investigation": self.investigation_model,
-            "synthesis": self.synthesis_model,
-        }
-        selected = task_models.get(task)
-        return selected.strip() if selected and selected.strip() else self.default_model
+        if not has_key and self.base_url is None:
+            raise ValueError(
+                "OPENAI_API_KEY must be configured (or set explicit LLM_BASE_URL for a keyless local endpoint).",
+            )
+
+        return self
+
+    @property
+    def effective_api_key(self) -> str:
+        if self.api_key is not None and (raw := self.api_key.get_secret_value().strip()):
+            return raw
+        return "EMPTY"
 
 
 __all__ = ["OpenAiLlmConfig"]

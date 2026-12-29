@@ -1,17 +1,15 @@
-from typing import ClassVar
+from typing import Any, ClassVar
 
-import base64
-import binascii
 from collections.abc import Sequence
 from uuid import UUID
 
-import orjson
-from ddf.application.dtos import CursorPagination, OffsetPagination, Page, Pagination, Sort, create_page
+from ddf.application.dtos import CursorPagination, OffsetPagination, Page, Pagination, Sort
 from ddf.infra.database.sqlalchemy import SqlAlchemyRepository, update_versioned
 from ddf.infra.database.sqlalchemy.utils import paginate
-from sqlalchemy import Select, and_, delete, or_, select
+from sqlalchemy import Select, and_, delete, insert, or_, select
+from sqlalchemy.orm import defer
 
-from src.application.timeline.exceptions import InvalidTimelineCursorError
+from src.application.timeline.dtos import TimelineFilterDTO
 from src.domain.timeline import (
     TimelineChapter,
     TimelineItem,
@@ -26,25 +24,7 @@ from src.infra.database.models import (
     TimelineRevisionOrm,
     TimelineRevisionSourceOrm,
 )
-
-
-def _encode_timeline_cursor(start_ms: int, item_id: UUID) -> str:
-    raw = orjson.dumps({"s": start_ms, "i": str(item_id)})
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
-def _decode_timeline_cursor(cursor: str) -> tuple[int, UUID]:
-    try:
-        padding = "=" * (-len(cursor) % 4)
-        raw = base64.b64decode((cursor + padding).encode("ascii"), altchars=b"-_", validate=True)
-        data = orjson.loads(raw)
-        start_ms = data["s"]
-        item_id = UUID(str(data["i"]))
-        if not isinstance(start_ms, int) or start_ms < 0:
-            raise ValueError("Invalid start_ms in cursor")
-        return start_ms, item_id
-    except (binascii.Error, KeyError, TypeError, ValueError, orjson.JSONDecodeError) as exc:
-        raise InvalidTimelineCursorError("Invalid timeline pagination cursor.") from exc
+from src.infra.database.pagination import paginate_by_int_cursor
 
 
 class TimelineRevisionDataMapper:
@@ -115,85 +95,79 @@ class TimelineRevisionSourceDataMapper:
         )
 
 
-class TimelineItemDataMapper:
-    # noinspection PyMethodMayBeStatic
-    def to_model(self, entity: TimelineItem) -> TimelineItemOrm:
-        return TimelineItemOrm(
-            id=entity.id,
-            timeline_revision_id=entity.timeline_revision_id,
-            recording_id=entity.recording_id,
-            source_id=entity.source_id,
-            kind=entity.kind.value,
-            start_ms=entity.start_ms,
-            end_ms=entity.end_ms,
-            import_key=entity.import_key,
-            speaker_key=entity.speaker_key,
-            text=entity.text,
-            payload=dict(entity.payload),
-            created_at=entity.created_at,
-            updated_at=entity.updated_at,
-            deleted_at=entity.deleted_at,
-        )
-
-    # noinspection PyMethodMayBeStatic
-    def from_model(self, model: TimelineItemOrm) -> TimelineItem:
-        return TimelineItem(
-            id=model.id,
-            timeline_revision_id=model.timeline_revision_id,
-            recording_id=model.recording_id,
-            source_id=model.source_id,
-            kind=TimelineItemKind(model.kind),
-            start_ms=model.start_ms,
-            end_ms=model.end_ms,
-            import_key=model.import_key,
-            speaker_key=model.speaker_key,
-            text=model.text,
-            payload=dict(model.payload),
-            created_at=model.created_at,
-            updated_at=model.updated_at,
-            deleted_at=model.deleted_at,
-        )
+def _item_to_row(entity: TimelineItem) -> dict[str, Any]:
+    return {
+        "id": entity.id,
+        "timeline_revision_id": entity.timeline_revision_id,
+        "recording_id": entity.recording_id,
+        "source_id": entity.source_id,
+        "kind": entity.kind.value,
+        "start_ms": entity.start_ms,
+        "end_ms": entity.end_ms,
+        "import_key": entity.import_key,
+        "speaker_key": entity.speaker_key,
+        "text": entity.text,
+        "payload": dict(entity.payload),
+        "created_at": entity.created_at,
+        "updated_at": entity.updated_at,
+        "deleted_at": entity.deleted_at,
+    }
 
 
-class TimelineChapterDataMapper:
-    # noinspection PyMethodMayBeStatic
-    def to_model(self, entity: TimelineChapter) -> TimelineChapterOrm:
-        return TimelineChapterOrm(
-            id=entity.id,
-            timeline_revision_id=entity.timeline_revision_id,
-            recording_id=entity.recording_id,
-            position=entity.position,
-            start_ms=entity.start_ms,
-            end_ms=entity.end_ms,
-            title=entity.title,
-            summary=entity.summary,
-            preview_item_id=entity.preview_item_id,
-            created_at=entity.created_at,
-            updated_at=entity.updated_at,
-            deleted_at=entity.deleted_at,
-        )
+def _item_from_model(model: TimelineItemOrm, *, include_payload: bool = True) -> TimelineItem:
+    return TimelineItem(
+        id=model.id,
+        timeline_revision_id=model.timeline_revision_id,
+        recording_id=model.recording_id,
+        source_id=model.source_id,
+        kind=TimelineItemKind(model.kind),
+        start_ms=model.start_ms,
+        end_ms=model.end_ms,
+        import_key=model.import_key,
+        speaker_key=model.speaker_key,
+        text=model.text,
+        payload=dict(model.payload) if include_payload else {},
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+        deleted_at=model.deleted_at,
+    )
 
-    # noinspection PyMethodMayBeStatic
-    def from_model(self, model: TimelineChapterOrm) -> TimelineChapter:
-        return TimelineChapter(
-            id=model.id,
-            timeline_revision_id=model.timeline_revision_id,
-            recording_id=model.recording_id,
-            position=model.position,
-            start_ms=model.start_ms,
-            end_ms=model.end_ms,
-            title=model.title,
-            summary=model.summary,
-            preview_item_id=model.preview_item_id,
-            created_at=model.created_at,
-            updated_at=model.updated_at,
-            deleted_at=model.deleted_at,
-        )
+
+def _chapter_to_row(entity: TimelineChapter) -> dict[str, Any]:
+    return {
+        "id": entity.id,
+        "timeline_revision_id": entity.timeline_revision_id,
+        "recording_id": entity.recording_id,
+        "position": entity.position,
+        "start_ms": entity.start_ms,
+        "end_ms": entity.end_ms,
+        "title": entity.title,
+        "summary": entity.summary,
+        "preview_item_id": entity.preview_item_id,
+        "created_at": entity.created_at,
+        "updated_at": entity.updated_at,
+        "deleted_at": entity.deleted_at,
+    }
+
+
+def _chapter_from_model(model: TimelineChapterOrm) -> TimelineChapter:
+    return TimelineChapter(
+        id=model.id,
+        timeline_revision_id=model.timeline_revision_id,
+        recording_id=model.recording_id,
+        position=model.position,
+        start_ms=model.start_ms,
+        end_ms=model.end_ms,
+        title=model.title,
+        summary=model.summary,
+        preview_item_id=model.preview_item_id,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+        deleted_at=model.deleted_at,
+    )
 
 
 _rev_source_mapper = TimelineRevisionSourceDataMapper()
-_item_mapper = TimelineItemDataMapper()
-_chapter_mapper = TimelineChapterDataMapper()
 
 
 def _build_items_stmt(
@@ -263,8 +237,7 @@ class SqlAlchemyTimelineRevisionRepository(SqlAlchemyRepository[TimelineRevision
     async def add_items(self, items: Sequence[TimelineItem]) -> None:
         if not items:
             return
-        self._session.add_all([_item_mapper.to_model(item) for item in items])
-        await self._session.flush()
+        await self._session.execute(insert(TimelineItemOrm), [_item_to_row(item) for item in items])
 
     async def list_items(
         self,
@@ -273,6 +246,7 @@ class SqlAlchemyTimelineRevisionRepository(SqlAlchemyRepository[TimelineRevision
         kind: TimelineItemKind | None = None,
         from_ms: int | None = None,
         to_ms: int | None = None,
+        include_payload: bool = True,
     ) -> tuple[TimelineItem, ...]:
         stmt = _build_items_stmt(
             timeline_revision_id,
@@ -280,23 +254,25 @@ class SqlAlchemyTimelineRevisionRepository(SqlAlchemyRepository[TimelineRevision
             from_ms=from_ms,
             to_ms=to_ms,
         ).order_by(TimelineItemOrm.start_ms.asc(), TimelineItemOrm.id.asc())
+
+        if not include_payload:
+            stmt = stmt.options(defer(TimelineItemOrm.payload))
+
         rows = await self._session.scalars(stmt)
-        return tuple(_item_mapper.from_model(row) for row in rows.all())
+        return tuple(_item_from_model(row, include_payload=include_payload) for row in rows.all())
 
     async def find_items(
         self,
         timeline_revision_id: UUID,
         pagination: Pagination,
         *,
-        kind: TimelineItemKind | None = None,
-        from_ms: int | None = None,
-        to_ms: int | None = None,
+        filters: TimelineFilterDTO | None = None,
     ) -> Page[TimelineItem]:
         stmt = _build_items_stmt(
             timeline_revision_id,
-            kind=kind,
-            from_ms=from_ms,
-            to_ms=to_ms,
+            kind=filters.kind if filters is not None else None,
+            from_ms=filters.from_ms if filters is not None else None,
+            to_ms=filters.to_ms if filters is not None else None,
         )
         if isinstance(pagination, OffsetPagination):
             return await paginate(
@@ -304,29 +280,19 @@ class SqlAlchemyTimelineRevisionRepository(SqlAlchemyRepository[TimelineRevision
                 model=TimelineItemOrm,
                 stmt=stmt,
                 pagination=pagination,
-                from_model=_item_mapper.from_model,
+                from_model=_item_from_model,
                 sort=Sort(field="start_ms", direction="asc"),
             )
 
         assert isinstance(pagination, CursorPagination)
-        if pagination.cursor is not None:
-            cursor_start_ms, cursor_id = _decode_timeline_cursor(pagination.cursor)
-            stmt = stmt.where(
-                or_(
-                    TimelineItemOrm.start_ms > cursor_start_ms,
-                    and_(TimelineItemOrm.start_ms == cursor_start_ms, TimelineItemOrm.id > cursor_id),
-                ),
-            )
-
-        ordered = stmt.order_by(TimelineItemOrm.start_ms.asc(), TimelineItemOrm.id.asc()).limit(pagination.size + 1)
-        models = list((await self._session.scalars(ordered)).all())
-        has_next = len(models) > pagination.size
-        page_models = models[: pagination.size]
-        next_cursor = (
-            _encode_timeline_cursor(page_models[-1].start_ms, page_models[-1].id) if has_next and page_models else None
+        return await paginate_by_int_cursor(
+            self._session,
+            stmt,
+            pagination,
+            sort_column=TimelineItemOrm.start_ms,
+            id_column=TimelineItemOrm.id,
+            from_model=_item_from_model,
         )
-        items = [_item_mapper.from_model(model) for model in page_models]
-        return create_page(pagination, items, next_cursor=next_cursor, has_next=has_next)
 
     async def replace_chapters(
         self,
@@ -337,8 +303,7 @@ class SqlAlchemyTimelineRevisionRepository(SqlAlchemyRepository[TimelineRevision
             delete(TimelineChapterOrm).where(TimelineChapterOrm.timeline_revision_id == timeline_revision_id),
         )
         if chapters:
-            self._session.add_all([_chapter_mapper.to_model(chapter) for chapter in chapters])
-        await self._session.flush()
+            await self._session.execute(insert(TimelineChapterOrm), [_chapter_to_row(ch) for ch in chapters])
 
     async def list_chapters(self, timeline_revision_id: UUID) -> tuple[TimelineChapter, ...]:
         stmt = (
@@ -347,4 +312,4 @@ class SqlAlchemyTimelineRevisionRepository(SqlAlchemyRepository[TimelineRevision
             .order_by(TimelineChapterOrm.position.asc())
         )
         results = await self._session.scalars(stmt)
-        return tuple(_chapter_mapper.from_model(row) for row in results.all())
+        return tuple(_chapter_from_model(row) for row in results.all())

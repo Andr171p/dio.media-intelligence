@@ -2,25 +2,27 @@ from uuid import UUID
 
 from temporalio import activity
 
-from src.application.preparation import DispatchedMediaJobDTO, ImportTimelineResultDTO, orchestration
-from src.infra.temporal.contracts import (
-    BuildChaptersActivityInput,
-    BuildSubtitlesActivityInput,
-    FailPreparationActivityInput,
-    PreparationWorkflowInput,
+from src.application.preparation import (
+    BuildChaptersCommand,
+    BuildSubtitlesCommand,
+    FailPreparationCommand,
+    ImportTimelineResultDTO,
+    MediaJobStateDTO,
+    PreparationTargetDTO,
+    lifecycle,
+    media_jobs,
+    timeline_sync,
 )
 from src.infra.temporal.dependencies.preparation import get_preparation_deps, session_factory
+from src.infra.temporal.names import ActivityNames
 
 
-@activity.defn(name="mi.preparation.start_media_jobs")
-async def start_preparation_media_jobs(
-    params: PreparationWorkflowInput,
-) -> list[DispatchedMediaJobDTO]:
+@activity.defn(name=ActivityNames.START_PREPARATION_MEDIA_JOBS)
+async def start_preparation_media_jobs(target: PreparationTargetDTO) -> list[MediaJobStateDTO]:
     deps = get_preparation_deps()
     async with session_factory() as session:
-        jobs = await orchestration.start_media_jobs(
-            params.recording_id,
-            params.preparation_id,
+        jobs = await media_jobs.start_media_jobs(
+            target,
             recording_repository=deps.recording_repository(session),
             preparation_repository=deps.preparation_repository(session),
             uow=session,
@@ -28,29 +30,24 @@ async def start_preparation_media_jobs(
     return list(jobs)
 
 
-@activity.defn(name="mi.preparation.reconcile_media_jobs")
-async def reconcile_preparation_media_jobs(
-    params: PreparationWorkflowInput,
-) -> list[DispatchedMediaJobDTO]:
+@activity.defn(name=ActivityNames.RECONCILE_PREPARATION_MEDIA_JOBS)
+async def reconcile_preparation_media_jobs(target: PreparationTargetDTO) -> list[MediaJobStateDTO]:
     deps = get_preparation_deps()
     async with session_factory() as session:
-        jobs = await orchestration.reconcile_media_jobs(
-            params.preparation_id,
+        jobs = await media_jobs.reconcile_media_jobs(
+            target,
             preparation_repository=deps.preparation_repository(session),
             uow=session,
         )
     return list(jobs)
 
 
-@activity.defn(name="mi.preparation.import_timeline")
-async def import_preparation_timeline(
-    params: PreparationWorkflowInput,
-) -> ImportTimelineResultDTO:
+@activity.defn(name=ActivityNames.IMPORT_PREPARATION_TIMELINE)
+async def import_preparation_timeline(target: PreparationTargetDTO) -> ImportTimelineResultDTO:
     deps = get_preparation_deps()
     async with session_factory() as session:
-        return await orchestration.import_timeline(
-            params.recording_id,
-            params.preparation_id,
+        return await timeline_sync.import_timeline(
+            target,
             heartbeat=activity.heartbeat,
             recording_repository=deps.recording_repository(session),
             preparation_repository=deps.preparation_repository(session),
@@ -59,14 +56,12 @@ async def import_preparation_timeline(
         )
 
 
-@activity.defn(name="mi.preparation.build_subtitles")
-async def build_preparation_subtitles(params: BuildSubtitlesActivityInput) -> UUID:
+@activity.defn(name=ActivityNames.BUILD_PREPARATION_SUBTITLES)
+async def build_preparation_subtitles(cmd: BuildSubtitlesCommand) -> UUID:
     deps = get_preparation_deps()
     async with session_factory() as session:
-        return await orchestration.build_subtitles(
-            params.recording_id,
-            params.preparation_id,
-            params.timeline_revision_id,
+        return await lifecycle.build_subtitles(
+            cmd,
             recording_repository=deps.recording_repository(session),
             preparation_repository=deps.preparation_repository(session),
             timeline_repository=deps.timeline_repository(session),
@@ -77,15 +72,12 @@ async def build_preparation_subtitles(params: BuildSubtitlesActivityInput) -> UU
         )
 
 
-@activity.defn(name="mi.preparation.build_chapters")
-async def build_preparation_chapters(params: BuildChaptersActivityInput) -> int:
+@activity.defn(name=ActivityNames.BUILD_PREPARATION_CHAPTERS)
+async def build_preparation_chapters(cmd: BuildChaptersCommand) -> int:
     deps = get_preparation_deps()
     async with session_factory() as session:
-        return await orchestration.build_chapters(
-            params.recording_id,
-            params.preparation_id,
-            params.timeline_revision_id,
-            duration_ms=params.duration_ms,
+        return await lifecycle.build_chapters(
+            cmd,
             recording_repository=deps.recording_repository(session),
             preparation_repository=deps.preparation_repository(session),
             timeline_repository=deps.timeline_repository(session),
@@ -95,13 +87,12 @@ async def build_preparation_chapters(params: BuildChaptersActivityInput) -> int:
         )
 
 
-@activity.defn(name="mi.preparation.complete")
-async def complete_preparation_activity(params: PreparationWorkflowInput) -> None:
+@activity.defn(name=ActivityNames.COMPLETE_PREPARATION)
+async def complete_preparation(target: PreparationTargetDTO) -> None:
     deps = get_preparation_deps()
     async with session_factory() as session:
-        await orchestration.complete_preparation(
-            params.recording_id,
-            params.preparation_id,
+        await lifecycle.complete_preparation(
+            target,
             recording_repository=deps.recording_repository(session),
             preparation_repository=deps.preparation_repository(session),
             timeline_repository=deps.timeline_repository(session),
@@ -111,14 +102,12 @@ async def complete_preparation_activity(params: PreparationWorkflowInput) -> Non
         )
 
 
-@activity.defn(name="mi.preparation.fail")
-async def fail_preparation_activity(params: FailPreparationActivityInput) -> None:
+@activity.defn(name=ActivityNames.FAIL_PREPARATION)
+async def fail_preparation(cmd: FailPreparationCommand) -> None:
     deps = get_preparation_deps()
     async with session_factory() as session:
-        await orchestration.fail_preparation(
-            params.recording_id,
-            params.preparation_id,
-            failure_code=params.failure_code,
+        await lifecycle.fail_preparation(
+            cmd,
             recording_repository=deps.recording_repository(session),
             preparation_repository=deps.preparation_repository(session),
             timeline_repository=deps.timeline_repository(session),
@@ -134,16 +123,16 @@ PREPARATION_ACTIVITIES = (
     import_preparation_timeline,
     build_preparation_subtitles,
     build_preparation_chapters,
-    complete_preparation_activity,
-    fail_preparation_activity,
+    complete_preparation,
+    fail_preparation,
 )
 
 __all__ = [
     "PREPARATION_ACTIVITIES",
     "build_preparation_chapters",
     "build_preparation_subtitles",
-    "complete_preparation_activity",
-    "fail_preparation_activity",
+    "complete_preparation",
+    "fail_preparation",
     "import_preparation_timeline",
     "reconcile_preparation_media_jobs",
     "start_preparation_media_jobs",

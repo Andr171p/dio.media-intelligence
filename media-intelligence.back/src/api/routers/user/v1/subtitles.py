@@ -9,11 +9,20 @@ from src.api.dependencies.auth import CurrentUser, require_auth_user
 from src.api.dependencies.recordings import RecordingRepositoryDep
 from src.api.dependencies.subtitles import SubtitleTrackRepositoryDep
 from src.api.dependencies.timeline import SpeakerRevisionRepositoryDep
-from src.application.subtitles import SubtitleTrackDetailResponse, SubtitleTrackResponse, queries
+from src.application.subtitles import (
+    SubtitleExportQueryDTO,
+    SubtitleTrackDetailResponse,
+    SubtitleTrackQueryDTO,
+    SubtitleTrackResponse,
+    queries,
+)
 
 router = APIRouter(prefix="/recordings", tags=["Subtitles"], dependencies=[require_auth_user])
 
 __all__ = ["router"]
+
+SubtitleTrackQueryDep = Annotated[SubtitleTrackQueryDTO, Query()]
+SubtitleExportQueryDep = Annotated[SubtitleExportQueryDTO, Query()]
 
 
 @router.get(
@@ -45,25 +54,17 @@ async def export_recording_subtitles_vtt(
     user: CurrentUser,
     recording_id: UUID,
     track_id: UUID,
+    options: SubtitleExportQueryDep,
     recording_repository: RecordingRepositoryDep,
     subtitle_repository: SubtitleTrackRepositoryDep,
     speaker_repository: SpeakerRevisionRepositoryDep,
-    include_speakers: Annotated[
-        bool,
-        Query(alias="includeSpeakers", description="Включать теги спикеров <v Имя>"),
-    ] = True,
-    source_id: Annotated[
-        UUID | None,
-        Query(alias="sourceId", description="Сдвинуть таймкоды под конкретный медиа-источник"),
-    ] = None,
 ) -> PlainTextResponse:
     content = await queries.export_recording_subtitles(
         user,
         recording_id,
         track_id,
         fmt="vtt",
-        include_speakers=include_speakers,
-        source_id=source_id,
+        options=options,
         recording_repository=recording_repository,
         subtitle_repository=subtitle_repository,
         speaker_repository=speaker_repository,
@@ -81,25 +82,17 @@ async def export_recording_subtitles_srt(
     user: CurrentUser,
     recording_id: UUID,
     track_id: UUID,
+    options: SubtitleExportQueryDep,
     recording_repository: RecordingRepositoryDep,
     subtitle_repository: SubtitleTrackRepositoryDep,
     speaker_repository: SpeakerRevisionRepositoryDep,
-    include_speakers: Annotated[
-        bool,
-        Query(alias="includeSpeakers", description="Добавлять префикс [Имя] при смене спикера"),
-    ] = True,
-    source_id: Annotated[
-        UUID | None,
-        Query(alias="sourceId", description="Сдвинуть таймкоды под конкретный медиа-источник"),
-    ] = None,
 ) -> PlainTextResponse:
     content = await queries.export_recording_subtitles(
         user,
         recording_id,
         track_id,
         fmt="srt",
-        include_speakers=include_speakers,
-        source_id=source_id,
+        options=options,
         recording_repository=recording_repository,
         subtitle_repository=subtitle_repository,
         speaker_repository=speaker_repository,
@@ -116,19 +109,16 @@ async def get_recording_subtitle_track(
     user: CurrentUser,
     recording_id: UUID,
     track_id: UUID,
+    options: SubtitleTrackQueryDep,
     recording_repository: RecordingRepositoryDep,
     subtitle_repository: SubtitleTrackRepositoryDep,
     speaker_repository: SpeakerRevisionRepositoryDep,
-    source_id: Annotated[
-        UUID | None,
-        Query(alias="sourceId", description="Отфильтровать и сдвинуть титры под конкретный источник"),
-    ] = None,
 ) -> SubtitleTrackDetailResponse:
     return await queries.get_recording_subtitle_track(
         user,
         recording_id,
         track_id,
-        source_id=source_id,
+        options=options,
         recording_repository=recording_repository,
         subtitle_repository=subtitle_repository,
         speaker_repository=speaker_repository,

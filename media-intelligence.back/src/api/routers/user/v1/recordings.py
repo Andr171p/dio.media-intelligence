@@ -2,9 +2,9 @@ from typing import Annotated
 
 from uuid import UUID
 
-from ddf.application.dtos import Page, PaginationQuery
+from ddf.application.dtos import CursorPagination, Page, PaginationQuery
 from ddf.application.events import StoredEvent
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
 from src.api.dependencies.auth import CurrentUser, require_auth_user
 from src.api.dependencies.db import DBSession, EventStoreDep, OutboxDep
@@ -15,18 +15,29 @@ from src.application.recordings import (
     AttachSourceInputDTO,
     CreateRecordingDTO,
     RecordingDetailDTO,
+    RecordingFilterDTO,
     RecordingSourceResponse,
     RecordingSummaryDTO,
-    SearchStr,
     UpdateRecordingDTO,
     commands,
     queries,
 )
-from src.domain.recordings import RecordingStatus
 
 router = APIRouter(prefix="/recordings", tags=["Recordings"], dependencies=[require_auth_user])
 
 __all__ = ["router"]
+
+RecordingFilterDep = Annotated[RecordingFilterDTO, Query()]
+
+
+def _get_cursor_pagination(
+    size: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+) -> CursorPagination:
+    return CursorPagination(cursor=cursor, size=size)
+
+
+CursorPaginationDep = Annotated[CursorPagination, Depends(_get_cursor_pagination)]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Создать запись")
@@ -52,15 +63,13 @@ async def create_recording(
 async def list_recordings(
     user: CurrentUser,
     pagination: PaginationQuery,
+    filters: RecordingFilterDep,
     recording_repository: RecordingRepositoryDep,
-    recording_status: Annotated[RecordingStatus | None, Query(alias="status")] = None,
-    search: SearchStr | None = None,
 ) -> Page[RecordingSummaryDTO]:
     return await queries.list_recordings(
         user,
         pagination,
-        status=recording_status,
-        search=search,
+        filters=filters,
         recording_repository=recording_repository,
     )
 
@@ -91,7 +100,7 @@ async def update_recording(
     )
 
 
-@router.post("/{recording_id}/sources", status_code=status.HTTP_201_CREATED)
+@router.post("/{recording_id}/sources", status_code=status.HTTP_201_CREATED, summary="Прикрепить источник к записи")
 async def attach_recording_source(
     user: CurrentUser,
     recording_id: UUID,
@@ -112,7 +121,11 @@ async def attach_recording_source(
     )
 
 
-@router.post("/{recording_id}/preparations", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{recording_id}/preparations",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Запустить подготовку записи",
+)
 async def request_preparation(
     user: CurrentUser,
     recording_id: UUID,
@@ -135,11 +148,11 @@ async def request_preparation(
     )
 
 
-@router.get("/{recording_id}/events")
+@router.get("/{recording_id}/events", status_code=status.HTTP_200_OK, summary="Получить историю событий записи")
 async def list_recording_events(
     user: CurrentUser,
     recording_id: UUID,
-    pagination: PaginationQuery,
+    pagination: CursorPaginationDep,
     recording_repository: RecordingRepositoryDep,
     event_store: EventStoreDep,
 ) -> Page[StoredEvent]:

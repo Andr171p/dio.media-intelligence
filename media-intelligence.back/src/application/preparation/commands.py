@@ -20,13 +20,13 @@ from src.application.recordings import RecordingPreparationRepository, Recording
 from src.domain.recordings import PreparationStatus, RecordingPreparation, RecordingStatus
 
 from .builders import build_recording_preparation_response, format_media_job_progress_message
+from .coordinator import MediaJobSettledDTO, MediaJobTerminalStatus, preparation_coordinator
 from .dtos import (
     MediaJobLifecycleDTO,
     MediaJobProgressedDTO,
     RecordingPreparationResponse,
     RequestPreparationDTO,
 )
-from .signaler import MediaJobTerminalStatus, preparation_signaler
 
 
 def _patch_media_jobs(
@@ -35,9 +35,9 @@ def _patch_media_jobs(
     **updates: object,
 ) -> tuple[dict[str, object], ...]:
     target = str(job_id)
-    non_null_updates = {key: value for key, value in updates.items() if value is not None}
+    non_null_updates = {k: v for k, v in updates.items() if v is not None}
     return tuple(
-        {**entry, **non_null_updates} if str(entry.get("job_id")) == target else dict(entry) for entry in media_jobs
+        {**job, **non_null_updates} if str(job.get("job_id")) == target else dict(job) for job in media_jobs
     )
 
 
@@ -182,13 +182,15 @@ async def finish_media_job(
         snapshot = build_media_progress_snapshot(preparation, now=datetime.now(UTC))
         await progress_tracker.publish(snapshot)
 
-    await preparation_signaler.notify_media_job_finished(
+    await preparation_coordinator.on_media_job_settled(
         preparation.id,
-        job_id=dto.job_id,
-        asset_id=dto.asset_id,
-        operation=dto.operation,
-        status=status,
-        failure_code=dto.failure_code,
+        MediaJobSettledDTO(
+            job_id=dto.job_id,
+            asset_id=dto.asset_id,
+            operation=dto.operation,
+            status=status,
+            failure_code=dto.failure_code,
+        ),
     )
 
 

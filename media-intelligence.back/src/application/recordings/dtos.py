@@ -2,7 +2,6 @@ from typing import Annotated
 
 from uuid import UUID
 
-from fastapi import Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, StringConstraints
 from pydantic.alias_generators import to_camel
 
@@ -10,8 +9,14 @@ from src.application.progress import ProgressSnapshot
 from src.domain.recordings import CaptureMode, EffortTier, RecordingStatus, SourceOrigin
 
 StrNonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+SearchStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
-SearchStr = Annotated[StrNonEmpty | None, Query(max_length=100, description="Поисковый запрос")]
+
+class RecordingFilterDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    status: RecordingStatus | None = Field(default=None, description="Фильтр по статусу записи")
+    search: SearchStr | None = Field(default=None, description="Поисковый запрос по названию записи")
 
 
 class AttachSourceInputDTO(BaseModel):
@@ -120,3 +125,16 @@ class RecordingDetailDTO(BaseModel):
 
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+
+__all__ = [
+    "AttachSourceInputDTO",
+    "CreateRecordingDTO",
+    "RecordingDetailDTO",
+    "RecordingFilterDTO",
+    "RecordingSourceResponse",
+    "RecordingSummaryDTO",
+    "SearchStr",
+    "StrNonEmpty",
+    "UpdateRecordingDTO",
+]

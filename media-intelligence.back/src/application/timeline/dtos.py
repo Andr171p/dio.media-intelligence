@@ -1,13 +1,25 @@
-from typing import Annotated
+from typing import Self
 
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, model_validator
 from pydantic.alias_generators import to_camel
 
 from src.domain.timeline import TimelineItemKind
 
-ChapterTitleStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+class TimelineFilterDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    kind: TimelineItemKind | None = Field(default=None, description="Фильтр по виду события шкалы")
+    from_ms: NonNegativeInt | None = Field(default=None, description="Начало временного окна (мс)")
+    to_ms: NonNegativeInt | None = Field(default=None, description="Конец временного окна (мс)")
+
+    @model_validator(mode="after")
+    def validate_window(self) -> Self:
+        if self.from_ms is not None and self.to_ms is not None and self.to_ms < self.from_ms:
+            raise ValueError("toMs must be greater than or equal to fromMs")
+        return self
 
 
 class TimelineItemResponse(BaseModel):
@@ -54,23 +66,8 @@ class TimelineChapterResponse(BaseModel):
     created_at: AwareDatetime
 
 
-class DraftChapterLLMItem(BaseModel):
-    start_ms: NonNegativeInt = Field(description="Время начала тематического блока в миллисекундах от 0")
-    title: ChapterTitleStr = Field(description="Короткий ёмкий заголовок главы на языке записи (3–8 слов)")
-    summary: str | None = Field(
-        default=None,
-        max_length=600,
-        description="Краткое резюме обсуждаемой в главе темы (1–2 предложения)",
-    )
-    preview_anchor_index: NonNegativeInt | None = Field(
-        default=None,
-        description="Индекс визуального якоря [V#<index>] из дайджеста, лучше всего иллюстрирующего тему главы",
-    )
-
-
-class GeneratedChaptersLLMOutput(BaseModel):
-    chapters: list[DraftChapterLLMItem] = Field(
-        min_length=1,
-        max_length=25,
-        description="Упорядоченный по возрастанию времени список смысловых глав записи",
-    )
+__all__ = [
+    "TimelineChapterResponse",
+    "TimelineFilterDTO",
+    "TimelineItemResponse",
+]

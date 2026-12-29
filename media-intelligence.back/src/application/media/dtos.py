@@ -86,3 +86,22 @@ class MediaProcessingJob(BaseModel):
     started_at: AwareDatetime | None = None
     finished_at: AwareDatetime | None = None
     cancellation_requested_at: AwareDatetime | None = None
+
+
+class MediaJobResultSummary(BaseModel):
+    """Типизированная проекция сводки ``MediaProcessingJob.result`` из ``dio.media.srv``."""
+
+    model_config = ConfigDict(
+        frozen=True,
+        extra="ignore",
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+
+    language: str | None = None
+    duration_ms: NonNegativeInt | None = None
+    partial: bool = False
+    failed_inferences_count: NonNegativeInt = 0
+    selection_budget_exhausted: bool = False
+    transcript_asset_id: UUID | None = None
+    timeline_asset_id: UUID | None = None

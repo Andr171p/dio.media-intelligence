@@ -6,6 +6,13 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
+    from src.application.preparation import (
+        BuildChaptersCommand,
+        BuildSubtitlesCommand,
+        FailPreparationCommand,
+        MediaJobSettledDTO,
+        PreparationTargetDTO,
+    )
     from src.infra.temporal.activities.preparation import (
         build_preparation_chapters,
         build_preparation_subtitles,
@@ -15,13 +22,7 @@ with workflow.unsafe.imports_passed_through():
         reconcile_preparation_media_jobs,
         start_preparation_media_jobs,
     )
-    from src.infra.temporal.contracts import (
-        BuildChaptersActivityInput,
-        BuildSubtitlesActivityInput,
-        FailPreparationActivityInput,
-        MediaJobSignal,
-        PreparationWorkflowInput,
-    )
+    from src.infra.temporal.names import WorkflowNames
 
 _DEFAULT_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
@@ -33,51 +34,46 @@ _DEFAULT_RETRY = RetryPolicy(
 _RECONCILE_POLL_INTERVAL = timedelta(seconds=60)
 
 
-@workflow.defn(name="mi.recording.preparation")
+@workflow.defn(name=WorkflowNames.RECORDING_PREPARATION)
 class RecordingPreparationWorkflow:
     def __init__(self) -> None:
-        self._finished_job_ids: set[UUID] = set()
+        self._settled_job_ids: set[UUID] = set()
 
     @workflow.signal
-    def media_job_finished(self, signal: MediaJobSignal) -> None:
-        self._finished_job_ids.add(signal.job_id)
+    def media_job_settled(self, event: MediaJobSettledDTO) -> None:
+        self._settled_job_ids.add(event.job_id)
 
     @workflow.run
-    async def run(self, params: PreparationWorkflowInput) -> None:
+    async def run(self, target: PreparationTargetDTO) -> None:
         try:
             dispatched = await workflow.execute_activity(
                 start_preparation_media_jobs,
-                params,
+                target,
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=_DEFAULT_RETRY,
             )
 
-            for job in dispatched:
-                if job.is_terminal:
-                    self._finished_job_ids.add(job.job_id)
-
+            self._settled_job_ids.update(job.job_id for job in dispatched if job.is_terminal)
             all_job_ids = {job.job_id for job in dispatched}
 
-            while all_job_ids - self._finished_job_ids:
+            while all_job_ids - self._settled_job_ids:
                 try:
                     await workflow.wait_condition(
-                        lambda: not (all_job_ids - self._finished_job_ids),
+                        lambda: not (all_job_ids - self._settled_job_ids),
                         timeout=_RECONCILE_POLL_INTERVAL,
                     )
                 except TimeoutError:
                     reconciled = await workflow.execute_activity(
                         reconcile_preparation_media_jobs,
-                        params,
+                        target,
                         start_to_close_timeout=timedelta(seconds=45),
                         retry_policy=_DEFAULT_RETRY,
                     )
-                    for job in reconciled:
-                        if job.is_terminal:
-                            self._finished_job_ids.add(job.job_id)
+                    self._settled_job_ids.update(job.job_id for job in reconciled if job.is_terminal)
 
             imported = await workflow.execute_activity(
                 import_preparation_timeline,
-                params,
+                target,
                 start_to_close_timeout=timedelta(minutes=15),
                 heartbeat_timeout=timedelta(seconds=45),
                 retry_policy=_DEFAULT_RETRY,
@@ -86,9 +82,9 @@ class RecordingPreparationWorkflow:
             if imported.timeline_revision_id is None:
                 await workflow.execute_activity(
                     fail_preparation_activity,
-                    FailPreparationActivityInput(
-                        recording_id=params.recording_id,
-                        preparation_id=params.preparation_id,
+                    FailPreparationCommand(
+                        recording_id=target.recording_id,
+                        preparation_id=target.preparation_id,
                         failure_code=imported.failure_code or "media_processing_failed",
                     ),
                     start_to_close_timeout=timedelta(minutes=1),
@@ -98,9 +94,9 @@ class RecordingPreparationWorkflow:
 
             await workflow.execute_activity(
                 build_preparation_subtitles,
-                BuildSubtitlesActivityInput(
-                    recording_id=params.recording_id,
-                    preparation_id=params.preparation_id,
+                BuildSubtitlesCommand(
+                    recording_id=target.recording_id,
+                    preparation_id=target.preparation_id,
                     timeline_revision_id=imported.timeline_revision_id,
                 ),
                 start_to_close_timeout=timedelta(minutes=3),
@@ -109,9 +105,9 @@ class RecordingPreparationWorkflow:
 
             await workflow.execute_activity(
                 build_preparation_chapters,
-                BuildChaptersActivityInput(
-                    recording_id=params.recording_id,
-                    preparation_id=params.preparation_id,
+                BuildChaptersCommand(
+                    recording_id=target.recording_id,
+                    preparation_id=target.preparation_id,
                     timeline_revision_id=imported.timeline_revision_id,
                     duration_ms=imported.duration_ms,
                 ),
@@ -121,22 +117,22 @@ class RecordingPreparationWorkflow:
 
             await workflow.execute_activity(
                 complete_preparation_activity,
-                params,
+                target,
                 start_to_close_timeout=timedelta(minutes=1),
                 retry_policy=_DEFAULT_RETRY,
             )
         except ActivityError as exc:
             workflow.logger.error(
                 "Preparation workflow failed for recording=%s preparation=%s: %s",
-                params.recording_id,
-                params.preparation_id,
+                target.recording_id,
+                target.preparation_id,
                 exc,
             )
             await workflow.execute_activity(
                 fail_preparation_activity,
-                FailPreparationActivityInput(
-                    recording_id=params.recording_id,
-                    preparation_id=params.preparation_id,
+                FailPreparationCommand(
+                    recording_id=target.recording_id,
+                    preparation_id=target.preparation_id,
                     failure_code="preparation_activity_failed",
                 ),
                 start_to_close_timeout=timedelta(minutes=1),

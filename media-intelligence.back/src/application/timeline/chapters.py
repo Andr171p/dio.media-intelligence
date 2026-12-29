@@ -2,15 +2,15 @@
 
 Алгоритм работы:
 1. Предварительная оценка: за один проход по тайм-лайну вычисляются фактическая длительность,
-   количество речевых сегментов и первый визуальный кадр. Если запись слишком короткая,
-   малоинформативная или LLM не сконфигурирована — сразу возвращается одна обзорная глава.
+   количество речевых сегментов и первый визуальный кадр. Если запись слишком короткая или
+   малоинформативная — сразу возвращается одна обзорная глава без вызова LLM.
 2. Сжатие контекста (Bucketing): длинный тайм-лайн нарезается на фиксированное число временных
    корзин (до ``_MAX_DIGEST_BUCKETS``). В каждую корзину попадает сжатый текст речи и первый
    уникальный визуальный якорь ``[V#i]``, что удерживает размер промпта в рамках контекстного окна.
 3. Генерация и нормализация: LLM возвращает черновик глав со ссылками на визуальные якоря.
    Результат сортируется, очищается от микро-глав (меньше ``_MIN_CHAPTER_SPAN_MS``), выравнивается
    от 0 мс до конца записи без разрывов и проходит финальную доменную валидацию.
-4. Graceful degradation: любая ошибка конфигурации или структурированного вывода LLM перехватывается
+4. Graceful degradation: любая ошибка провайдера или структурированного вывода LLM перехватывается
    и преобразуется в одну базовую главу с фиксацией причины в ``limitations``.
 """
 
@@ -24,12 +24,10 @@ from datetime import datetime
 from operator import attrgetter
 from uuid import UUID
 
-from src.application.llm import LlmStructuredOutputError, LlmUnavailableError, llm_client
-from src.application.prompts.chapters import CHAPTERS_PROMPT
+from src.application.llm import LlmStructuredOutputError, LlmUnavailableError
+from src.application.prompts import CHAPTERS_PROMPT, DraftChapterLLMItem, execute_structured_prompt
 from src.domain.recordings import Recording
 from src.domain.timeline import TimelineChapter, TimelineItem, TimelineItemKind, logic
-
-from .dtos import DraftChapterLLMItem, GeneratedChaptersLLMOutput
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +38,6 @@ _MIN_BUCKET_SPAN_MS: Final[int] = 30_000
 _MIN_CHAPTER_SPAN_MS: Final[int] = 10_000
 _MAX_SPEECH_CHARS_PER_BUCKET: Final[int] = 260
 _MIN_SAFE_DURATION_MS: Final[int] = 1_000
-
-_CHAPTERS_SYSTEM_PROMPT = ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +59,8 @@ def _ceil_div(numerator: int, denominator: int) -> int:
 
 def _format_mm_ss(ms: int) -> str:
     total_sec = max(0, ms) // 1_000
-
     hours, rem = divmod(total_sec, 3_600)
     minutes, seconds = divmod(rem, 60)
-
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}" if hours > 0 else f"{minutes:02d}:{seconds:02d}"
 
 
@@ -76,7 +70,7 @@ def _truncate(text: str, limit: int) -> str:
 
 
 def _collect_timeline_stats(items: Sequence[TimelineItem], duration_ms: int) -> _TimelineStats:
-    """Собирает базовую статистику тайм-лайна за один проход."""
+    """Собирает базовую статистику тайм-лайна за один линейный проход."""
 
     max_end = max(_MIN_SAFE_DURATION_MS, duration_ms)
     speech_count = 0
@@ -88,7 +82,6 @@ def _collect_timeline_stats(items: Sequence[TimelineItem], duration_ms: int) -> 
 
         if item.kind is TimelineItemKind.SPEECH and item.text:
             speech_count += 1
-
         elif item.kind is TimelineItemKind.VISUAL and first_visual_id is None:
             first_visual_id = item.id
 
@@ -147,7 +140,6 @@ def _group_digest_buckets(
                 snippet = _truncate(item.text, 140)
                 speech_buckets[b_idx].append(snippet)
                 speech_lengths[b_idx] += len(snippet)
-
         elif item.kind is TimelineItemKind.VISUAL and b_idx not in visual_by_bucket:
             visual_by_bucket[b_idx] = (len(visual_anchors), item)
             visual_anchors.append(item)
@@ -169,7 +161,6 @@ def _build_timeline_digest(recording: Recording, items: Sequence[TimelineItem], 
         f"Название записи: {recording.title}",
         f"Общая длительность: {duration_ms} мс ({_format_mm_ss(duration_ms)})",
     ]
-
     if recording.language:
         lines.append(f"Язык записи: {recording.language}")
     if recording.context:
@@ -189,7 +180,6 @@ def _build_timeline_digest(recording: Recording, items: Sequence[TimelineItem], 
 
         if speech_part:
             row_parts.append(f"Речь: {_truncate(speech_part, 240)}")
-
         if vis_entry is not None:
             v_idx, v_item = vis_entry
             row_parts.append(f"[V#{v_idx}] Экран: {_truncate(v_item.text or '', 160)}")
@@ -203,22 +193,21 @@ def _resolve_chapter_preview(
     draft: DraftChapterLLMItem,
     *,
     end_ms: int,
-    visual_anchors: Sequence[TimelineItem],
+    indexed_anchors: Sequence[TimelineItem],
+    sorted_anchors: Sequence[TimelineItem],
     anchor_starts: Sequence[int],
 ) -> UUID | None:
-    """Подбирает визуальный кадр для обложки главы: сначала по подсказке LLM, иначе первый в окне."""
+    """Подбирает визуальный кадр главы: сначала ``O(1)`` по индексу ``[V#i]``, иначе ``O(log M)`` через ``bisect``."""
 
     idx = draft.preview_anchor_index
-
-    if idx is not None and 0 <= idx < len(visual_anchors):
-        candidate = visual_anchors[idx]
+    if idx is not None and 0 <= idx < len(indexed_anchors):
+        candidate = indexed_anchors[idx]
         if draft.start_ms <= candidate.start_ms < end_ms:
             return candidate.id
 
     pos = bisect_left(anchor_starts, draft.start_ms)
-
-    if pos < len(visual_anchors) and visual_anchors[pos].start_ms < end_ms:
-        return visual_anchors[pos].id
+    if pos < len(sorted_anchors) and sorted_anchors[pos].start_ms < end_ms:
+        return sorted_anchors[pos].id
 
     return None
 
@@ -241,10 +230,8 @@ def _normalize_llm_chapters(
             continue
 
         clamped_start = min(max(0, item.start_ms), duration_ms - 1)
-
         if clamped_start - filtered[-1].start_ms < _MIN_CHAPTER_SPAN_MS:
             continue
-
         if duration_ms - clamped_start < _MIN_CHAPTER_SPAN_MS:
             continue
 
@@ -261,16 +248,16 @@ def _normalize_llm_chapters(
         )
 
     sorted_anchors = tuple(sorted(visual_anchors, key=attrgetter("start_ms")))
-    anchor_starts = [sa.start_ms for sa in sorted_anchors]
+    anchor_starts = [anchor.start_ms for anchor in sorted_anchors]
 
     chapters: list[TimelineChapter] = []
-
     for position, draft in enumerate(filtered):
         end_ms = filtered[position + 1].start_ms if position + 1 < len(filtered) else duration_ms
         preview_id = _resolve_chapter_preview(
             draft,
             end_ms=end_ms,
-            visual_anchors=sorted_anchors,
+            indexed_anchors=visual_anchors,
+            sorted_anchors=sorted_anchors,
             anchor_starts=anchor_starts,
         )
         summary = draft.summary.strip() if draft.summary else ""
@@ -308,11 +295,7 @@ async def build_chapters_for_timeline(
     duration_ms: int,
     now: datetime,
 ) -> tuple[tuple[TimelineChapter, ...], dict[str, object] | None]:
-    """Строит непрерывное оглавление ``TimelineChapter``.
-
-    При недоступности LLM не прерывает подготовку: возвращает базовую главу
-    на всю запись и описание деградации для ``Recording.limitations``.
-    """
+    """Строит непрерывное оглавление ``TimelineChapter`` с мягкой деградацией при ошибках LLM."""
 
     stats = _collect_timeline_stats(items, duration_ms)
 
@@ -335,12 +318,10 @@ async def build_chapters_for_timeline(
     digest = _build_timeline_digest(recording, items, duration_ms=stats.safe_duration_ms)
 
     try:
-        generated = await llm_client.generate_structured(
-            task="chapters",
-            system_prompt=CHAPTERS_PROMPT.system_prompt,
+        generated = await execute_structured_prompt(
+            CHAPTERS_PROMPT,
             user_prompt=digest.prompt_text,
-            response_schema=GeneratedChaptersLLMOutput,
-            temperature=CHAPTERS_PROMPT.temperature,
+            effort=recording.effort,
         )
     except (LlmUnavailableError, LlmStructuredOutputError) as exc:
         logger.warning("Chapter generation degraded for recording=%s: %s", recording.id, exc)

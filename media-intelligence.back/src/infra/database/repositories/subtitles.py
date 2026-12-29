@@ -1,10 +1,10 @@
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from collections.abc import Sequence
 from uuid import UUID
 
 from ddf.infra.database.sqlalchemy import SqlAlchemyRepository, update_versioned
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select
 
 from src.domain.subtitles import SubtitleCue, SubtitleTrack, SubtitleTrackKind, SubtitleTrackStatus
 from src.infra.database.models import SubtitleCueOrm, SubtitleTrackOrm
@@ -50,41 +50,36 @@ class SubtitleTrackDataMapper:
         )
 
 
-class SubtitleCueDataMapper:
-    # noinspection PyMethodMayBeStatic
-    def to_model(self, entity: SubtitleCue) -> SubtitleCueOrm:
-        return SubtitleCueOrm(
-            id=entity.id,
-            track_id=entity.track_id,
-            source_id=entity.source_id,
-            cue_index=entity.cue_index,
-            start_ms=entity.start_ms,
-            end_ms=entity.end_ms,
-            speaker_key=entity.speaker_key,
-            text=entity.text,
-            created_at=entity.created_at,
-            updated_at=entity.updated_at,
-            deleted_at=entity.deleted_at,
-        )
-
-    # noinspection PyMethodMayBeStatic
-    def from_model(self, model: SubtitleCueOrm) -> SubtitleCue:
-        return SubtitleCue(
-            id=model.id,
-            track_id=model.track_id,
-            source_id=model.source_id,
-            cue_index=model.cue_index,
-            start_ms=model.start_ms,
-            end_ms=model.end_ms,
-            speaker_key=model.speaker_key,
-            text=model.text,
-            created_at=model.created_at,
-            updated_at=model.updated_at,
-            deleted_at=model.deleted_at,
-        )
+def _cue_to_row(entity: SubtitleCue) -> dict[str, Any]:
+    return {
+        "id": entity.id,
+        "track_id": entity.track_id,
+        "source_id": entity.source_id,
+        "cue_index": entity.cue_index,
+        "start_ms": entity.start_ms,
+        "end_ms": entity.end_ms,
+        "speaker_key": entity.speaker_key,
+        "text": entity.text,
+        "created_at": entity.created_at,
+        "updated_at": entity.updated_at,
+        "deleted_at": entity.deleted_at,
+    }
 
 
-_cue_mapper = SubtitleCueDataMapper()
+def _cue_from_model(model: SubtitleCueOrm) -> SubtitleCue:
+    return SubtitleCue(
+        id=model.id,
+        track_id=model.track_id,
+        source_id=model.source_id,
+        cue_index=model.cue_index,
+        start_ms=model.start_ms,
+        end_ms=model.end_ms,
+        speaker_key=model.speaker_key,
+        text=model.text,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+        deleted_at=model.deleted_at,
+    )
 
 
 class SqlAlchemySubtitleTrackRepository(SqlAlchemyRepository[SubtitleTrack, SubtitleTrackOrm]):
@@ -111,15 +106,14 @@ class SqlAlchemySubtitleTrackRepository(SqlAlchemyRepository[SubtitleTrack, Subt
     async def replace_cues(self, track_id: UUID, cues: Sequence[SubtitleCue]) -> None:
         await self._session.execute(delete(SubtitleCueOrm).where(SubtitleCueOrm.track_id == track_id))
         if cues:
-            self._session.add_all([_cue_mapper.to_model(cue) for cue in cues])
-        await self._session.flush()
+            await self._session.execute(insert(SubtitleCueOrm), [_cue_to_row(cue) for cue in cues])
 
     async def list_cues(self, track_id: UUID) -> tuple[SubtitleCue, ...]:
         stmt = (
             select(SubtitleCueOrm).where(SubtitleCueOrm.track_id == track_id).order_by(SubtitleCueOrm.cue_index.asc())
         )
         rows = await self._session.scalars(stmt)
-        return tuple(_cue_mapper.from_model(row) for row in rows.all())
+        return tuple(_cue_from_model(row) for row in rows.all())
 
     async def list_by_timeline_revision(self, timeline_revision_id: UUID) -> tuple[SubtitleTrack, ...]:
         stmt = (

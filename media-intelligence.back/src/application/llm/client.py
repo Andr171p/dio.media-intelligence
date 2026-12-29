@@ -1,20 +1,16 @@
-from typing import Literal, Protocol, cast
+from typing import Protocol, cast
 
 from contextvars import ContextVar, Token
 
 from pydantic import BaseModel
 from werkzeug.local import LocalProxy
 
-type LlmTask = Literal["chapters", "resolution", "translation", "investigation", "synthesis"]
-
 
 class LlmClient(Protocol):
-    def select_model_for_task(self, task: LlmTask) -> str: ...
-
     async def generate_structured[SchemaT: BaseModel](
         self,
         *,
-        task: LlmTask,
+        model: str,
         system_prompt: str,
         user_prompt: str,
         response_schema: type[SchemaT],
@@ -35,4 +31,4 @@ def bind_llm_client(client: LlmClient) -> Token[LlmClient]:
     return _llm_client_var.set(client)
 
 
-__all__ = ["LlmClient", "LlmTask", "bind_llm_client", "llm_client"]
+__all__ = ["LlmClient", "bind_llm_client", "llm_client"]

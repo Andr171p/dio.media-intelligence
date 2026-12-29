@@ -1,8 +1,36 @@
-from collections.abc import Sequence
-from dataclasses import dataclass
+"""Детерминированная сегментация речевой шкалы на экранные титры ``SubtitleCue`` за ``O(N)``.
+
+Алгоритм работает за один проход по потоку слов без вызова LLM и без аллокаций промежуточных строк
+на проверке переносов:
+
+1. Аккумулятор текущего титра ``_CueAccumulator`` хранит строго возрастающий массив префиксных длин
+   ``prefix_lens``, где ``prefix_lens[i]`` — длина строки ``" ".join(words[:i + 1])``. Добавление
+   очередного слова обновляет ``prefix_lens`` за ``O(1)``.
+2. Проверка «поместится ли титр в 2 строки по ``L = MAX_CHARS_PER_LINE`` символов» при новой общей
+   длине ``T`` выполняется без единого ``str.join``:
+   - если ``T <= L`` — всё помещается в одну строку (``O(1)``);
+   - если ``T > 2 * L + 1`` — не существует разбиения даже в две полные строки (``O(1)``);
+   - если ``L < T <= 2 * L + 1`` — разрыв после слова ``i`` заменяет один пробел на ``\\n``, давая
+     длины строк ``left = prefix_lens[i]`` и ``right = T - left - 1``. Корректное разбиение
+     существует тогда и только тогда, когда ``T - L - 1 <= prefix_lens[i] <= L``, что проверяется
+     одним бинарным поиском ``bisect_left(prefix_lens, T - L - 1)`` за ``O(log K)`` (~3 сравнения).
+3. Финальная балансировка строк ``wrap_cue_lines`` при закрытии титра также находит точку разрыва
+   около ``T // 2`` через ``bisect_left`` за ``O(log K)`` и выполняет ``" ".join`` ровно один раз.
+4. Финализация титров идёт с окном предпросмотра в 1 титр (single-cue lookahead), чтобы короткие
+   реплики («Да», «Согласен») растягивались до ``MIN_READABLE_DURATION_MS``, не наезжая на начало
+   следующего титра.
+"""
+
+from typing import Self
+
+from bisect import bisect_left
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import accumulate
 from uuid import UUID
 
+from src.application.timeline.contracts import SpeechItemPayload
 from src.domain.subtitles import SubtitleCue
 from src.domain.timeline import TimelineItem, TimelineItemKind
 
@@ -17,6 +45,8 @@ _MIN_SENTENCE_SPLIT_CHARS = 16
 _MIN_SENTENCE_SPLIT_SPAN_MS = 1_200
 _MIN_CLAUSE_SPLIT_CHARS = 48
 _MIN_CLAUSE_SPLIT_SPAN_MS = 3_500
+_FALLBACK_MIN_SPAN_MS = 1_500
+_FALLBACK_MS_PER_CHAR = 65
 
 _SENTENCE_ENDINGS = (".", "?", "!", "…")
 _CLAUSE_ENDINGS = (",", ";", ":", "—", "–")
@@ -31,36 +61,74 @@ class _TimedWord:
     end_ms: int
 
 
-def wrap_cue_lines(words: Sequence[str], *, max_chars_per_line: int = MAX_CHARS_PER_LINE) -> tuple[str, ...]:
-    """Балансирует список слов в 1 или 2 строки без превышения ``max_chars_per_line``."""
+@dataclass(slots=True)
+class _CueAccumulator:
+    source_id: UUID
+    speaker_key: str | None
+    start_ms: int
+    end_ms: int
+    words: list[str] = field(default_factory=list)
+    prefix_lens: list[int] = field(default_factory=list)
 
-    joined = " ".join(words)
-    if len(joined) <= max_chars_per_line:
-        return (joined,) if joined else ()
+    @classmethod
+    def from_first_word(cls, word: _TimedWord) -> Self:
+        return cls(
+            source_id=word.source_id,
+            speaker_key=word.speaker_key,
+            start_ms=word.start_ms,
+            end_ms=word.end_ms,
+            words=[word.text],
+            prefix_lens=[len(word.text)],
+        )
 
-    best_split: tuple[str, str] | None = None
-    best_diff = 10_000
+    @property
+    def total_chars(self) -> int:
+        return self.prefix_lens[-1]
 
-    for idx in range(1, len(words)):
-        left, right = " ".join(words[:idx]), " ".join(words[idx:])
+    @property
+    def span_ms(self) -> int:
+        return self.end_ms - self.start_ms
 
-        if len(left) <= max_chars_per_line and len(right) <= max_chars_per_line:
-            diff = abs(len(left) - len(right))
-            if diff < best_diff:
-                best_diff = diff
-                best_split = (left, right)
+    @property
+    def last_word(self) -> str:
+        return self.words[-1]
 
-    if best_split is not None:
-        return best_split
+    def append(self, word: _TimedWord) -> None:
+        self.words.append(word.text)
+        self.prefix_lens.append(self.prefix_lens[-1] + 1 + len(word.text))
+        self.end_ms = max(self.end_ms, word.end_ms)
 
+
+def _can_fit_two_lines(
+    prefix_lens: Sequence[int],
+    candidate_len: int,
+    *,
+    max_chars_per_line: int = MAX_CHARS_PER_LINE,
+) -> bool:
+    """Проверяет за ``O(log K)`` без аллокаций строк, поместится ли кандидат в 2 строки по ``max_chars_per_line``."""
+
+    if not prefix_lens:
+        return True
+
+    new_total = prefix_lens[-1] + 1 + candidate_len
+    if new_total <= max_chars_per_line:
+        return True
+
+    if new_total > max_chars_per_line * MAX_LINES_PER_CUE + 1:
+        return False
+
+    min_left = new_total - max_chars_per_line - 1
+    idx = bisect_left(prefix_lens, min_left)
+    return idx < len(prefix_lens) and prefix_lens[idx] <= max_chars_per_line
+
+
+def _greedy_wrap_fallback(words: Sequence[str], *, max_chars_per_line: int) -> tuple[str, ...]:
     lines: list[str] = []
     current: list[str] = []
-
     current_len = 0
 
     for word in words:
         addition = len(word) if not current else len(word) + 1
-
         if current and current_len + addition > max_chars_per_line:
             lines.append(" ".join(current))
             current = [word]
@@ -75,53 +143,88 @@ def wrap_cue_lines(words: Sequence[str], *, max_chars_per_line: int = MAX_CHARS_
     return tuple(lines)
 
 
-def _fits_single_cue(words: Sequence[str]) -> bool:
-    if len(words) <= 1:
-        return True
+def _wrap_with_prefix_lens(
+    words: Sequence[str],
+    prefix_lens: Sequence[int],
+    *,
+    max_chars_per_line: int = MAX_CHARS_PER_LINE,
+) -> tuple[str, ...]:
+    if not words:
+        return ()
 
-    lines = wrap_cue_lines(words)
-    return len(lines) <= MAX_LINES_PER_CUE and all(len(line) <= MAX_CHARS_PER_LINE for line in lines)
+    total = prefix_lens[-1]
+    if total <= max_chars_per_line or len(words) == 1:
+        return (" ".join(words),)
+
+    min_left = total - max_chars_per_line - 1
+    lo = bisect_left(prefix_lens, max(1, min_left))
+    mid = bisect_left(prefix_lens, total // 2)
+
+    best_idx: int | None = None
+    best_diff = total + 1
+
+    for candidate_idx in (mid - 1, mid, lo):
+        if 0 <= candidate_idx < len(words) - 1:
+            left_len = prefix_lens[candidate_idx]
+            right_len = total - left_len - 1
+            if left_len <= max_chars_per_line and right_len <= max_chars_per_line:
+                diff = abs(left_len - right_len)
+                if diff < best_diff:
+                    best_diff = diff
+                    best_idx = candidate_idx
+
+    if best_idx is not None:
+        split_at = best_idx + 1
+        return " ".join(words[:split_at]), " ".join(words[split_at:])
+
+    return _greedy_wrap_fallback(words, max_chars_per_line=max_chars_per_line)
 
 
-def _extract_item_words(item: TimelineItem) -> list[_TimedWord]:
-    raw_words = item.payload.get("words")
-    extracted: list[_TimedWord] = []
+def wrap_cue_lines(words: Sequence[str], *, max_chars_per_line: int = MAX_CHARS_PER_LINE) -> tuple[str, ...]:
+    """Балансирует список слов в 1 или 2 строки без превышения ``max_chars_per_line`` за ``O(K)``."""
 
-    if isinstance(raw_words, list) and raw_words:
-        for raw in raw_words:
-            if not isinstance(raw, dict):
+    if not words:
+        return ()
+
+    prefix_lens = tuple(accumulate((len(w) for w in words), lambda acc, length: acc + 1 + length))
+    return _wrap_with_prefix_lens(words, prefix_lens, max_chars_per_line=max_chars_per_line)
+
+
+def _iter_item_words(item: TimelineItem) -> Iterator[_TimedWord]:
+    payload = SpeechItemPayload.model_validate(item.payload)
+
+    if payload.words:
+
+        yielded = False
+
+        for word in payload.words:
+            cleaned = word.text.strip()
+            if not cleaned:
                 continue
 
-            text = str(raw.get("text") or "").strip()
-            if not text:
-                continue
+            yielded = True
 
-            word_start = max(0, int(raw.get("start_ms") or item.start_ms))
-            word_end = max(word_start, int(raw.get("end_ms") or word_start))
-
-            extracted.append(
-                _TimedWord(
-                    source_id=item.source_id,
-                    speaker_key=item.speaker_key,
-                    text=text,
-                    start_ms=word_start,
-                    end_ms=word_end,
-                ),
+            yield _TimedWord(
+                source_id=item.source_id,
+                speaker_key=item.speaker_key,
+                text=cleaned,
+                start_ms=word.start_ms,
+                end_ms=max(word.start_ms, word.end_ms),
             )
 
-        if extracted:
-            return extracted
+        if yielded:
+            return
 
-    if not item.text or not item.text.strip():
-        return []
+    if not item.text:
+        return
 
     tokens = item.text.split()
     if not tokens:
-        return []
+        return
 
     total_chars = max(1, sum(len(token) for token in tokens))
     segment_start = item.start_ms
-    estimated_span = max(1_500, len(item.text) * 65)
+    estimated_span = max(_FALLBACK_MIN_SPAN_MS, len(item.text) * _FALLBACK_MS_PER_CHAR)
     segment_end = (
         item.end_ms if item.end_ms is not None and item.end_ms > segment_start else segment_start + estimated_span
     )
@@ -132,51 +235,71 @@ def _extract_item_words(item: TimelineItem) -> list[_TimedWord]:
         word_start = segment_start + (cursor_chars * span) // total_chars
         cursor_chars += len(token)
         word_end = max(word_start, segment_start + (cursor_chars * span) // total_chars)
-        extracted.append(
-            _TimedWord(
-                source_id=item.source_id,
-                speaker_key=item.speaker_key,
-                text=token,
-                start_ms=word_start,
-                end_ms=word_end,
-            ),
+        yield _TimedWord(
+            source_id=item.source_id,
+            speaker_key=item.speaker_key,
+            text=token,
+            start_ms=word_start,
+            end_ms=word_end,
         )
-    return extracted
 
 
-def _should_split_before(current: Sequence[_TimedWord], candidate: _TimedWord) -> bool:
-    if not current:
-        return False
-
-    first, last = current[0], current[-1]
-
-    if candidate.source_id != first.source_id or candidate.speaker_key != first.speaker_key:
+def _should_split_before(acc: _CueAccumulator, candidate: _TimedWord) -> bool:
+    if candidate.source_id != acc.source_id or candidate.speaker_key != acc.speaker_key:
         return True
 
-    if candidate.end_ms - first.start_ms > MAX_CUE_DURATION_MS:
+    if candidate.end_ms - acc.start_ms > MAX_CUE_DURATION_MS:
         return True
 
-    candidate_words = [*(w.text for w in current), candidate.text]
-    if not _fits_single_cue(candidate_words):
+    if not _can_fit_two_lines(acc.prefix_lens, len(candidate.text)):
         return True
 
-    current_chars = sum(len(w.text) for w in current) + max(0, len(current) - 1)
-    current_span = last.end_ms - first.start_ms
-    gap_ms = candidate.start_ms - last.end_ms
+    chars = acc.total_chars
+    span = acc.span_ms
+    gap_ms = candidate.start_ms - acc.end_ms
 
-    if gap_ms >= PAUSE_SPLIT_THRESHOLD_MS and (
-        current_chars >= _MIN_PAUSE_SPLIT_CHARS or current_span >= MIN_READABLE_DURATION_MS
-    ):
+    if gap_ms >= PAUSE_SPLIT_THRESHOLD_MS and (chars >= _MIN_PAUSE_SPLIT_CHARS or span >= MIN_READABLE_DURATION_MS):
         return True
 
-    if last.text.endswith(_SENTENCE_ENDINGS) and (
-        current_chars >= _MIN_SENTENCE_SPLIT_CHARS or current_span >= _MIN_SENTENCE_SPLIT_SPAN_MS
+    last_text = acc.last_word
+    if last_text.endswith(_SENTENCE_ENDINGS) and (
+        chars >= _MIN_SENTENCE_SPLIT_CHARS or span >= _MIN_SENTENCE_SPLIT_SPAN_MS
     ):
         return True
 
     return bool(
-        last.text.endswith(_CLAUSE_ENDINGS)
-        and (current_chars >= _MIN_CLAUSE_SPLIT_CHARS or current_span >= _MIN_CLAUSE_SPLIT_SPAN_MS)
+        last_text.endswith(_CLAUSE_ENDINGS) and (chars >= _MIN_CLAUSE_SPLIT_CHARS or span >= _MIN_CLAUSE_SPLIT_SPAN_MS)
+    )
+
+
+def _finalize_cue(
+    acc: _CueAccumulator,
+    *,
+    track_id: UUID,
+    cue_index: int,
+    next_start_ms: int | None,
+    now: datetime,
+) -> SubtitleCue:
+    start_ms = acc.start_ms
+    raw_end_ms = max(start_ms, acc.end_ms)
+
+    if raw_end_ms - start_ms < MIN_READABLE_DURATION_MS:
+        desired_end = start_ms + MIN_READABLE_DURATION_MS
+        end_ms = max(raw_end_ms, min(desired_end, next_start_ms)) if next_start_ms is not None else desired_end
+    else:
+        end_ms = raw_end_ms
+
+    wrapped = _wrap_with_prefix_lens(acc.words, acc.prefix_lens)
+    return SubtitleCue(
+        track_id=track_id,
+        source_id=acc.source_id,
+        cue_index=cue_index,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        speaker_key=acc.speaker_key,
+        text="\n".join(wrapped),
+        created_at=now,
+        updated_at=now,
     )
 
 
@@ -186,60 +309,56 @@ def segment_speech_items_to_cues(
     *,
     now: datetime,
 ) -> tuple[SubtitleCue, ...]:
-    """Детерминированно режет речевые элементы шкалы на экранные титры (0 токенов LLM)."""
-
-    ordered_items = sorted(
-        (item for item in items if item.kind is TimelineItemKind.SPEECH),
-        key=lambda i: (i.start_ms, i.id),
-    )
-
-    all_words: list[_TimedWord] = []
-    for item in ordered_items:
-        all_words.extend(_extract_item_words(item))
-
-    if not all_words:
-        return ()
-
-    raw_groups: list[list[_TimedWord]] = []
-    current_group: list[_TimedWord] = []
-
-    for word in all_words:
-        if _should_split_before(current_group, word):
-            raw_groups.append(current_group)
-            current_group = [word]
-        else:
-            current_group.append(word)
-
-    if current_group:
-        raw_groups.append(current_group)
+    """Строит экранные титры ``SubtitleCue`` за один потоковый проход по словам шкалы."""
 
     cues: list[SubtitleCue] = []
-    for cue_index, group in enumerate(raw_groups):
-        start_ms = group[0].start_ms
-        raw_end_ms = max(start_ms, group[-1].end_ms)
+    pending_acc: _CueAccumulator | None = None
+    active_acc: _CueAccumulator | None = None
 
-        if raw_end_ms - start_ms < MIN_READABLE_DURATION_MS:
-            desired_end = start_ms + MIN_READABLE_DURATION_MS
-            if cue_index + 1 < len(raw_groups):
-                next_start = raw_groups[cue_index + 1][0].start_ms
-                end_ms = max(raw_end_ms, min(desired_end, next_start))
+    for item in items:
+        if item.kind is not TimelineItemKind.SPEECH:
+            continue
+
+        for word in _iter_item_words(item):
+            if active_acc is None:
+                active_acc = _CueAccumulator.from_first_word(word)
+                continue
+
+            if _should_split_before(active_acc, word):
+                if pending_acc is not None:
+                    cues.append(
+                        _finalize_cue(
+                            pending_acc,
+                            track_id=track_id,
+                            cue_index=len(cues),
+                            next_start_ms=active_acc.start_ms,
+                            now=now,
+                        ),
+                    )
+                pending_acc = active_acc
+                active_acc = _CueAccumulator.from_first_word(word)
             else:
-                end_ms = desired_end
-        else:
-            end_ms = raw_end_ms
+                active_acc.append(word)
 
-        wrapped = wrap_cue_lines([w.text for w in group])
+    if pending_acc is not None and active_acc is not None:
         cues.append(
-            SubtitleCue(
+            _finalize_cue(
+                pending_acc,
                 track_id=track_id,
-                source_id=group[0].source_id,
-                cue_index=cue_index,
-                start_ms=start_ms,
-                end_ms=end_ms,
-                speaker_key=group[0].speaker_key,
-                text="\n".join(wrapped),
-                created_at=now,
-                updated_at=now,
+                cue_index=len(cues),
+                next_start_ms=active_acc.start_ms,
+                now=now,
+            ),
+        )
+
+    if active_acc is not None:
+        cues.append(
+            _finalize_cue(
+                active_acc,
+                track_id=track_id,
+                cue_index=len(cues),
+                next_start_ms=None,
+                now=now,
             ),
         )
 

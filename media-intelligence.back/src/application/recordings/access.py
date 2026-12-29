@@ -25,4 +25,19 @@ async def read_owned_recording(
     return recording
 
 
-__all__ = ["read_owned_recording"]
+async def read_owned_recording_with_timeline(
+    auth: Auth,
+    recording_id: UUID,
+    *,
+    recording_repository: RecordingRepository,
+) -> tuple[Recording, UUID]:
+    """Возвращает принадлежащую пользователю запись и её активную опубликованную ``TimelineRevision``."""
+
+    recording = await read_owned_recording(auth, recording_id, recording_repository=recording_repository)
+    if (timeline_revision_id := recording.current_timeline_revision_id) is None:
+        raise NotFoundError(f"Timeline for recording {recording_id} is not ready yet.")
+
+    return recording, timeline_revision_id
+
+
+__all__ = ["read_owned_recording", "read_owned_recording_with_timeline"]

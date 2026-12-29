@@ -1,9 +1,25 @@
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, NonNegativeInt
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt
 from pydantic.alias_generators import to_camel
 
 from src.domain.subtitles import SubtitleTrackKind, SubtitleTrackStatus
+
+
+class SubtitleTrackQueryDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    source_id: UUID | None = Field(
+        default=None,
+        description="Отфильтровать и сдвинуть таймкоды титров под конкретный медиа-источник",
+    )
+
+
+class SubtitleExportQueryDTO(SubtitleTrackQueryDTO):
+    include_speakers: bool = Field(
+        default=True,
+        description="Включать метки спикеров в экспортируемую дорожку субтитров",
+    )
 
 
 class SubtitleTrackResponse(BaseModel):
@@ -49,6 +65,8 @@ class SubtitleTrackDetailResponse(BaseModel):
 
 __all__ = [
     "SubtitleCueResponse",
+    "SubtitleExportQueryDTO",
     "SubtitleTrackDetailResponse",
+    "SubtitleTrackQueryDTO",
     "SubtitleTrackResponse",
 ]

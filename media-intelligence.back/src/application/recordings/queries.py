@@ -10,7 +10,7 @@ from src.domain.recordings import RecordingStatus
 
 from . import access
 from .builders import build_recording_detail_dto, build_recording_summary_dto
-from .dtos import RecordingDetailDTO, RecordingSummaryDTO, SearchStr
+from .dtos import RecordingDetailDTO, RecordingFilterDTO, RecordingSummaryDTO
 from .repositories import RecordingRepository
 
 
@@ -37,20 +37,19 @@ async def list_recordings(
     auth: AuthUser,
     pagination: Pagination,
     *,
-    status: RecordingStatus | None = None,
-    search: SearchStr | None = None,
+    filters: RecordingFilterDTO | None = None,
     sort: Sort | None = None,
     recording_repository: RecordingRepository,
 ) -> Page[RecordingSummaryDTO]:
-    filters: list[Expression] = [Condition(field="createdBy", op="$eq", value=auth.id)]
+    conditions: list[Expression] = [Condition(field="createdBy", op="$eq", value=auth.id)]
 
-    if status is not None:
-        filters.append(Condition(field="status", op="$eq", value=status.value))
+    if filters is not None:
+        if filters.status is not None:
+            conditions.append(Condition(field="status", op="$eq", value=filters.status.value))
+        if filters.search is not None:
+            conditions.append(Search(query=filters.search))
 
-    if search is not None:
-        filters.append(Search(query=search))
-
-    query_expr: Expression = filters[0] if len(filters) == 1 else Group(op="$and", filters=tuple(filters))
+    query_expr: Expression = conditions[0] if len(conditions) == 1 else Group(op="$and", filters=tuple(conditions))
     effective_sort = sort or Sort(field="createdAt", direction="desc")
 
     page = await recording_repository.find(pagination, query=query_expr, sort=effective_sort)

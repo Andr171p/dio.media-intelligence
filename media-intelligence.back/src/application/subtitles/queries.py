@@ -3,12 +3,13 @@ from typing import Literal
 from uuid import UUID
 
 from ddf.application.exceptions import NotFoundError
+from ddf.application.utils import get_or_raise_not_found
 
 from src.application.auth import AuthUser
 from src.application.participants import SpeakerRevisionRepository
 from src.application.recordings import RecordingRepository, access
 from src.domain.participants import SpeakerRevision
-from src.domain.recordings import Recording
+from src.domain.recordings import Recording, RecordingSource
 from src.domain.subtitles import SubtitleCue, SubtitleTrack
 
 from .builders import (
@@ -17,7 +18,12 @@ from .builders import (
     render_subtitles_srt,
     render_subtitles_webvtt,
 )
-from .dtos import SubtitleTrackDetailResponse, SubtitleTrackResponse
+from .dtos import (
+    SubtitleExportQueryDTO,
+    SubtitleTrackDetailResponse,
+    SubtitleTrackQueryDTO,
+    SubtitleTrackResponse,
+)
 from .repositories import SubtitleTrackRepository
 
 
@@ -36,13 +42,15 @@ async def _load_owned_track_and_cues(
         recording_id,
         recording_repository=recording_repository,
     )
-    if (track := await subtitle_repository.read(track_id)) is None or track.recording_id != recording.id:
-        raise NotFoundError(f"Subtitle track {track_id} not found.")
+    track = await get_or_raise_not_found(subtitle_repository.read, track_id, SubtitleTrack)
+    if track.recording_id != recording.id:
+        raise NotFoundError(f"SubtitleTrack with ID {track_id} not found.")
 
     offset_ms = 0
     if source_id is not None:
-        if (source := next((s for s in recording.sources if s.id == source_id), None)) is None:
-            raise NotFoundError(f"Source {source_id} not found on recording {recording_id}.")
+        source = next((s for s in recording.sources if s.id == source_id), None)
+        if source is None:
+            raise NotFoundError(f"{RecordingSource.__name__} with ID {source_id} not found.")
         offset_ms = source.offset_ms
 
     cues = await subtitle_repository.list_cues(track.id)
@@ -80,7 +88,7 @@ async def get_recording_subtitle_track(
     recording_id: UUID,
     track_id: UUID,
     *,
-    source_id: UUID | None = None,
+    options: SubtitleTrackQueryDTO | None = None,
     recording_repository: RecordingRepository,
     subtitle_repository: SubtitleTrackRepository,
     speaker_repository: SpeakerRevisionRepository,
@@ -89,7 +97,7 @@ async def get_recording_subtitle_track(
         auth,
         recording_id,
         track_id,
-        source_id=source_id,
+        source_id=options.source_id if options is not None else None,
         recording_repository=recording_repository,
         subtitle_repository=subtitle_repository,
         speaker_repository=speaker_repository,
@@ -108,17 +116,17 @@ async def export_recording_subtitles(
     track_id: UUID,
     *,
     fmt: Literal["vtt", "srt"],
-    include_speakers: bool = True,
-    source_id: UUID | None = None,
+    options: SubtitleExportQueryDTO | None = None,
     recording_repository: RecordingRepository,
     subtitle_repository: SubtitleTrackRepository,
     speaker_repository: SpeakerRevisionRepository,
 ) -> str:
+    resolved_options = options or SubtitleExportQueryDTO()
     _, _, cues, speaker_revision, offset_ms = await _load_owned_track_and_cues(
         auth,
         recording_id,
         track_id,
-        source_id=source_id,
+        source_id=resolved_options.source_id,
         recording_repository=recording_repository,
         subtitle_repository=subtitle_repository,
         speaker_repository=speaker_repository,
@@ -127,13 +135,13 @@ async def export_recording_subtitles(
         return render_subtitles_webvtt(
             cues,
             speaker_revision=speaker_revision,
-            include_speakers=include_speakers,
+            include_speakers=resolved_options.include_speakers,
             offset_ms=offset_ms,
         )
     return render_subtitles_srt(
         cues,
         speaker_revision=speaker_revision,
-        include_speakers=include_speakers,
+        include_speakers=resolved_options.include_speakers,
         offset_ms=offset_ms,
     )
 

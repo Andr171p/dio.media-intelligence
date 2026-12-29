@@ -12,8 +12,9 @@ from faststream.redis import RedisBroker
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.application.evidence import EvidenceRepository
-from src.application.llm import bind_llm_client
+from src.application.llm import LlmRoutingConfig, bind_llm_client, bind_llm_routing
 from src.application.llm.client import _llm_client_var
+from src.application.llm.routing import _llm_routing_var
 from src.application.media import bind_media_client
 from src.application.media.client import _media_client_var
 from src.application.participants import SpeakerRevisionRepository
@@ -96,6 +97,7 @@ async def build_preparation_deps() -> PreparationDeps:
 
         openai_llm_client = OpenAiLlmClient(OpenAiLlmConfig())
         exit_stack.push_async_callback(openai_llm_client.close)
+        llm_routing_config = LlmRoutingConfig()
 
         redis_config = RedisConfig()
         redis = create_redis(redis_config)
@@ -115,6 +117,9 @@ async def build_preparation_deps() -> PreparationDeps:
 
         llm_token = bind_llm_client(openai_llm_client)
         exit_stack.callback(_llm_client_var.reset, llm_token)
+
+        routing_token = bind_llm_routing(llm_routing_config)
+        exit_stack.callback(_llm_routing_var.reset, routing_token)
 
         progress_token = bind_progress_tracker(tracker)
         exit_stack.callback(_progress_tracker_var.reset, progress_token)

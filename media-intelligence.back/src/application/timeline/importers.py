@@ -1,15 +1,20 @@
-from typing import Any
-
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
 import ijson
-import orjson
 
 from src.domain.recordings import RecordingSource
 from src.domain.timeline import TimelineItem, TimelineItemKind
+
+from .contracts import (
+    SpeakerOverlapArtifact,
+    SpeechItemPayload,
+    TimedWordPayload,
+    TranscriptSegmentArtifact,
+    VisualObservationArtifact,
+)
 
 TIMELINE_IMPORT_BATCH_SIZE = 500
 
@@ -25,7 +30,12 @@ def prefix_speaker_key(source_position: int, raw_speaker: str | None) -> str | N
 
 
 async def iter_ndjson_lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
-    """Потоково режет байтовый поток ``application/x-ndjson`` на непустые строки без загрузки файла в RAM."""
+    """Потоково режет байтовый поток ``application/x-ndjson`` на непустые строки с ``O(1)`` памятью.
+
+    Алгоритм избегает квадратичных сдвигов ``bytearray`` на мелких строках внутри одного чанка:
+    курсор ``offset`` шагает по ``memoryview(buffer)`` до исчерпания символов ``\\n`` в текущем чанке,
+    после чего обработанный префикс буфера удаляется одним срезом ``del buffer[:offset]``.
+    """
 
     buffer = bytearray()
     offset = 0
@@ -37,14 +47,9 @@ async def iter_ndjson_lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes
         buffer.extend(chunk)
         view = memoryview(buffer)
 
-        while True:
-            newline = buffer.find(b"\n", offset)
-            if newline == -1:
-                break
-
+        while (newline := buffer.find(b"\n", offset)) != -1:
             line = bytes(view[offset:newline]).strip()
             offset = newline + 1
-
             if line:
                 yield line
 
@@ -58,81 +63,25 @@ async def iter_ndjson_lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes
         yield tail
 
 
-def _normalize_overlap_entry(raw: dict[str, Any], *, source: RecordingSource) -> dict[str, object]:
-    left = prefix_speaker_key(source.position, str(raw.get("left_speaker") or ""))
-    right = prefix_speaker_key(source.position, str(raw.get("right_speaker") or ""))
-    zone_start = int(raw.get("zone_start_ms") or 0) + source.offset_ms
-    zone_end = int(raw.get("zone_end_ms") or 0) + source.offset_ms
+def _normalize_overlap_entry(overlap: SpeakerOverlapArtifact, *, source: RecordingSource) -> dict[str, object]:
     return {
         "source_id": str(source.id),
         "source_position": source.position,
-        "left_chunk_index": int(raw.get("left_chunk_index") or 0),
-        "right_chunk_index": int(raw.get("right_chunk_index") or 0),
-        "zone_start_ms": zone_start,
-        "zone_end_ms": zone_end,
-        "left_speaker": left,
-        "right_speaker": right,
-        "overlap_ms": int(raw.get("overlap_ms") or 0),
-        "left_zone_ms": int(raw.get("left_zone_ms") or 0),
-        "right_zone_ms": int(raw.get("right_zone_ms") or 0),
-        "matched_words": int(raw.get("matched_words") or 0),
+        "left_chunk_index": overlap.left_chunk_index,
+        "right_chunk_index": overlap.right_chunk_index,
+        "zone_start_ms": overlap.zone_start_ms + source.offset_ms,
+        "zone_end_ms": overlap.zone_end_ms + source.offset_ms,
+        "left_speaker": prefix_speaker_key(source.position, overlap.left_speaker),
+        "right_speaker": prefix_speaker_key(source.position, overlap.right_speaker),
+        "overlap_ms": overlap.overlap_ms,
+        "left_zone_ms": overlap.left_zone_ms,
+        "right_zone_ms": overlap.right_zone_ms,
+        "matched_words": overlap.matched_words,
     }
 
 
-def _normalize_transcript_words(raw_words: object, *, offset_ms: int) -> list[dict[str, object]]:
-    if not isinstance(raw_words, list):
-        return []
-
-    normalized: list[dict[str, object]] = []
-
-    for word in raw_words:
-        if not isinstance(word, dict):
-            continue
-
-        word_text = str(word.get("text") or "").strip()
-        if not word_text:
-            continue
-
-        word_start = int(word.get("started_ms") or 0) + offset_ms
-        word_end = max(word_start, int(word.get("ended_ms") or 0) + offset_ms)
-
-        entry: dict[str, object] = {"text": word_text, "start_ms": word_start, "end_ms": word_end}
-
-        if (word_conf := word.get("confidence")) is not None:
-            entry["confidence"] = float(word_conf)
-
-        normalized.append(entry)
-
-    return normalized
-
-
-def _resolve_segment_bounds(
-    raw: dict[str, Any],
-    words: list[dict[str, object]],
-    *,
-    offset_ms: int,
-) -> tuple[int, int | None]:
-    raw_start, raw_end = raw.get("started_ms"), raw.get("ended_ms")
-
-    if raw_start is not None:
-        start_ms = max(0, int(raw_start) + offset_ms)
-    elif words:
-        start_ms = int(words[0]["start_ms"])  # type: ignore[call-overload]
-    else:
-        start_ms = offset_ms
-
-    if raw_end is not None:
-        end_ms: int | None = max(start_ms, int(raw_end) + offset_ms)
-    elif words:
-        end_ms = max(start_ms, int(words[-1]["end_ms"]))  # type: ignore[call-overload]
-    else:
-        end_ms = None
-
-    return start_ms, end_ms
-
-
 def _build_speech_timeline_item(
-    raw: dict[str, Any],
+    segment: TranscriptSegmentArtifact,
     *,
     segment_index: int,
     timeline_revision_id: UUID,
@@ -140,24 +89,43 @@ def _build_speech_timeline_item(
     source: RecordingSource,
     now: datetime,
 ) -> TimelineItem | None:
-    text = str(raw.get("text") or "").strip()
+    text = segment.text.strip()
     if not text:
         return None
 
-    normalized_words = _normalize_transcript_words(raw.get("words"), offset_ms=source.offset_ms)
-    start_ms, end_ms = _resolve_segment_bounds(raw, normalized_words, offset_ms=source.offset_ms)
+    offset = source.offset_ms
+    words = tuple(
+        TimedWordPayload(
+            text=cleaned,
+            start_ms=word.started_ms + offset,
+            end_ms=max(word.started_ms + offset, word.ended_ms + offset),
+            confidence=word.confidence,
+        )
+        for word in segment.words
+        if (cleaned := word.text.strip())
+    )
 
-    segment_id = str(raw.get("id") or segment_index)
-    payload: dict[str, object] = {"segment_id": segment_id}
+    if segment.started_ms is not None:
+        start_ms = segment.started_ms + offset
+    elif words:
+        start_ms = words[0].start_ms
+    else:
+        start_ms = offset
 
-    if (conf := raw.get("confidence")) is not None:
-        payload["confidence"] = float(conf)
-    if normalized_words:
-        payload["words"] = normalized_words
+    if segment.ended_ms is not None:
+        end_ms: int | None = max(start_ms, segment.ended_ms + offset)
+    elif words:
+        end_ms = max(start_ms, words[-1].end_ms)
+    else:
+        end_ms = None
 
-    raw_speaker = raw.get("speaker")
-    speaker_key = prefix_speaker_key(source.position, str(raw_speaker) if raw_speaker is not None else None)
-    import_key = f"s{source.position}:speech:{segment_index}:{segment_id}"
+    segment_id = str(segment.id) if str(segment.id) else str(segment_index)
+    payload = SpeechItemPayload(
+        segment_id=segment_id,
+        confidence=segment.confidence,
+        words=words,
+    ).model_dump(exclude_none=True, exclude_defaults=True)
+    payload["segment_id"] = segment_id
 
     return TimelineItem(
         timeline_revision_id=timeline_revision_id,
@@ -166,8 +134,8 @@ def _build_speech_timeline_item(
         kind=TimelineItemKind.SPEECH,
         start_ms=start_ms,
         end_ms=end_ms,
-        import_key=import_key,
-        speaker_key=speaker_key,
+        import_key=f"s{source.position}:speech:{segment_index}:{segment_id}",
+        speaker_key=prefix_speaker_key(source.position, segment.speaker),
         text=text,
         payload=payload,
         created_at=now,
@@ -189,7 +157,8 @@ def _drain_transcript_sinks(
 ) -> tuple[int, int]:
     if overlaps_sink:
         overlaps.extend(
-            _normalize_overlap_entry(raw_ov, source=source) for raw_ov in overlaps_sink if isinstance(raw_ov, dict)
+            _normalize_overlap_entry(SpeakerOverlapArtifact.model_validate(raw_ov), source=source)
+            for raw_ov in overlaps_sink
         )
         overlaps_sink.clear()
 
@@ -198,11 +167,9 @@ def _drain_transcript_sinks(
 
     if segments_sink:
         for raw_segment in segments_sink:
-            if not isinstance(raw_segment, dict):
-                continue
-
+            segment = TranscriptSegmentArtifact.model_validate(raw_segment)
             item = _build_speech_timeline_item(
-                raw_segment,
+                segment,
                 segment_index=segment_index,
                 timeline_revision_id=timeline_revision_id,
                 recording_id=recording_id,
@@ -210,11 +177,9 @@ def _drain_transcript_sinks(
                 now=now,
             )
             segment_index += 1
-
             if item is not None:
                 batch.append(item)
                 added += 1
-
         segments_sink.clear()
 
     return segment_index, added
@@ -230,7 +195,12 @@ async def stream_transcript_into_timeline(
     now: datetime,
     batch_size: int = TIMELINE_IMPORT_BATCH_SIZE,
 ) -> TranscriptImportSummary:
-    """Потоково разбирает ``transcript.json`` через ``ijson`` без загрузки всего JSON в память."""
+    """Потоково разбирает ``transcript.json`` двумя параллельными push-корутинами ``ijson`` (``yajl2_c``).
+
+    За один проход по сетевому потоку S3 одновременно извлекаются элементы ``segments.item``
+    и таблица пересечений чанков ``speaker_overlaps.item``. По мере накопления ``batch_size``
+    элементов буфер сбрасывается в БД, удерживая потребление памяти константным на многочасовых записях.
+    """
 
     segments_sink = ijson.sendable_list()
     overlaps_sink = ijson.sendable_list()
@@ -281,14 +251,11 @@ async def stream_transcript_into_timeline(
     if batch:
         await flush_batch(batch)
 
-    return TranscriptImportSummary(
-        items_count=items_count,
-        speaker_overlaps=tuple(overlaps),
-    )
+    return TranscriptImportSummary(items_count=items_count, speaker_overlaps=tuple(overlaps))
 
 
 def _build_visual_timeline_item(
-    raw: dict[str, Any],
+    obs: VisualObservationArtifact,
     *,
     line_index: int,
     timeline_revision_id: UUID,
@@ -296,11 +263,8 @@ def _build_visual_timeline_item(
     source: RecordingSource,
     now: datetime,
 ) -> TimelineItem | None:
-    ocr = raw.get("ocr") if isinstance(raw.get("ocr"), dict) else None
-    vision = raw.get("vision") if isinstance(raw.get("vision"), dict) else None
-
-    ocr_text = str(ocr.get("text") or "").strip() if ocr is not None else ""
-    vision_desc = str(vision.get("description") or "").strip() if vision is not None else ""
+    ocr_text = obs.ocr.text.strip() if obs.ocr is not None else ""
+    vision_desc = obs.vision.description.strip() if obs.vision is not None else ""
 
     if not ocr_text and not vision_desc:
         return None
@@ -311,29 +275,28 @@ def _build_visual_timeline_item(
     if ocr_text:
         parts.append(f"OCR: {ocr_text}" if vision_desc else ocr_text)
 
-    raw_frame_idx = raw.get("frame_index")
-    frame_index = int(raw_frame_idx) if raw_frame_idx is not None else line_index
-    start_ms = max(0, int(raw.get("timestamp_ms") or 0) + source.offset_ms)
+    frame_index = obs.frame_index if obs.frame_index is not None else line_index
+    start_ms = obs.timestamp_ms + source.offset_ms
 
     payload: dict[str, object] = {
         "frame_index": frame_index,
-        "reason": raw.get("reason"),
+        "reason": obs.reason,
     }
-    if (frame_asset_id := raw.get("frame_asset_id")) is not None:
-        payload["frame_asset_id"] = str(frame_asset_id)
-    if ocr is not None and ocr_text:
+    if obs.frame_asset_id is not None:
+        payload["frame_asset_id"] = str(obs.frame_asset_id)
+    if obs.ocr is not None and ocr_text:
         payload["ocr"] = {
             "text": ocr_text,
-            "width": ocr.get("width"),
-            "height": ocr.get("height"),
-            "lines_count": len(ocr.get("lines") or ()),
+            "width": obs.ocr.width,
+            "height": obs.ocr.height,
+            "lines_count": len(obs.ocr.lines),
         }
-    if vision is not None:
+    if obs.vision is not None:
         payload["vision"] = {
-            "kind": vision.get("kind"),
+            "kind": obs.vision.kind,
             "description": vision_desc,
-            "observations": list(vision.get("observations") or ()),
-            "limitations": list(vision.get("limitations") or ()),
+            "observations": list(obs.vision.observations),
+            "limitations": list(obs.vision.limitations),
         }
 
     return TimelineItem(
@@ -362,26 +325,25 @@ async def stream_visual_ndjson_into_timeline(
     now: datetime,
     batch_size: int = TIMELINE_IMPORT_BATCH_SIZE,
 ) -> int:
-    """Потоково разбирает ``timeline.jsonl`` (NDJSON) наблюдений кадров ``video_analysis``."""
+    """Потоково валидирует ``timeline.jsonl`` напрямую из ``bytes`` в Rust-ядре Pydantic (``jiter``)."""
 
     batch: list[TimelineItem] = []
     line_index = 0
     items_count = 0
 
     async for line in iter_ndjson_lines(chunks):
-        raw = orjson.loads(line)
-        if isinstance(raw, dict):
-            item = _build_visual_timeline_item(
-                raw,
-                line_index=line_index,
-                timeline_revision_id=timeline_revision_id,
-                recording_id=recording_id,
-                source=source,
-                now=now,
-            )
-            if item is not None:
-                batch.append(item)
-                items_count += 1
+        obs = VisualObservationArtifact.model_validate_json(line)
+        item = _build_visual_timeline_item(
+            obs,
+            line_index=line_index,
+            timeline_revision_id=timeline_revision_id,
+            recording_id=recording_id,
+            source=source,
+            now=now,
+        )
+        if item is not None:
+            batch.append(item)
+            items_count += 1
 
         line_index += 1
         if len(batch) >= batch_size:
